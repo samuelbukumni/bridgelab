@@ -1,3 +1,4 @@
+import { IconClock } from '../components/Icons'
 import { StatusBadge, type BadgeTone } from '../components/StatusBadge'
 import { formatClockTime, formatCountdown, shortId } from '../lib/format'
 import { isPermissionGrantCurrentlyActive } from '../lib/permissions'
@@ -52,7 +53,7 @@ export function WorkspaceBoundaryPanel({
     >
       <div className="panel__header">
         <div>
-          <p className="mono-label">WorkspaceProvider boundary</p>
+          <p className="mono-label">Workspace boundary</p>
           <h3 id={`workspace-boundary-heading-${role}`} className="panel__title">
             {provider.displayName}
           </h3>
@@ -60,7 +61,7 @@ export function WorkspaceBoundaryPanel({
         <div className="cell-actions">
           <StatusBadge tone={provider.connected ? 'ready' : 'unconnected'} dot>
             {provider.connected
-              ? 'Read-only snapshot wired'
+              ? 'Read-only snapshot ready'
               : 'Not yet connected'}
           </StatusBadge>
           <StatusBadge tone="neutral">External runtime: not connected</StatusBadge>
@@ -73,18 +74,20 @@ export function WorkspaceBoundaryPanel({
         <div className="snapshot-box" id="instructor-readonly-assistance-view">
           <div className="snapshot-box__head">
             <div>
-              <p className="mono-label mono-label--accent">
+              <p className="mono-label mono-label--amber">
                 Scoped read-only assistance view
               </p>
               <h4 className="panel__title">
-                Participant <code>{shortId(activeSnapshot.participantId, 12)}</code>
+                Participant{' '}
+                <code>{shortId(activeSnapshot.participantId, 12)}</code>
               </h4>
             </div>
 
             <div className="cell-actions">
               {snapshotActive && nowMs !== undefined ? (
                 <span className="countdown-pill">
-                  READ-ONLY · {formatCountdown(activeSnapshot.grant.expires_at, nowMs)} left
+                  <IconClock size={16} />
+                  {formatCountdown(activeSnapshot.grant.expires_at, nowMs)} left
                 </span>
               ) : (
                 <StatusBadge tone="danger">Grant inactive / expired</StatusBadge>
@@ -92,7 +95,7 @@ export function WorkspaceBoundaryPanel({
               {onCloseSnapshot && (
                 <button
                   type="button"
-                  className="btn btn--ghost btn--xs"
+                  className="btn-text"
                   onClick={onCloseSnapshot}
                 >
                   Close view
@@ -105,7 +108,7 @@ export function WorkspaceBoundaryPanel({
             <div className="callout callout--warning" role="status">
               This permission grant is no longer active (revoked or expired).
               Request a fresh read-only grant from the participant to inspect
-              their workspace again.
+              their progress again.
             </div>
           ) : (
             <>
@@ -122,7 +125,9 @@ export function WorkspaceBoundaryPanel({
                   <tbody>
                     {activeSnapshot.tasks.length === 0 ? (
                       <tr>
-                        <td colSpan={4}>No tasks published in this session yet.</td>
+                        <td colSpan={4}>
+                          No tasks published in this session yet.
+                        </td>
                       </tr>
                     ) : (
                       activeSnapshot.tasks.map((task) => {
@@ -132,8 +137,11 @@ export function WorkspaceBoundaryPanel({
                           <tr key={task.id}>
                             <td className="cell-primary">{task.title}</td>
                             <td>
-                              <StatusBadge tone={progressTone(status)}>
-                                {status}
+                              <StatusBadge
+                                tone={progressTone(status)}
+                                dot={status === 'done'}
+                              >
+                                {status.replace('_', ' ')}
                               </StatusBadge>
                             </td>
                             <td>
@@ -157,7 +165,8 @@ export function WorkspaceBoundaryPanel({
               {activeSnapshot.helpRequests.length > 0 && (
                 <div className="stack">
                   <span className="mono-label">
-                    Participant help context ({activeSnapshot.helpRequests.length})
+                    Participant help context (
+                    {activeSnapshot.helpRequests.length})
                   </span>
                   {activeSnapshot.helpRequests.map((hr) => (
                     <div key={hr.id} className="row-item">
@@ -170,6 +179,7 @@ export function WorkspaceBoundaryPanel({
                                 ? 'info'
                                 : 'warning'
                           }
+                          dot={hr.status === 'resolved'}
                         >
                           {hr.status}
                         </StatusBadge>
@@ -197,15 +207,15 @@ export function WorkspaceBoundaryPanel({
           <code>{resolvedPermissionState}</code>
         </div>
         <div className="boundary-meta__item">
-          <span className="boundary-meta__label">Active perspective</span>
+          <span className="boundary-meta__label">Perspective</span>
           <code>{role}</code>
         </div>
       </div>
 
       <p className="panel__footnote">
         {role === 'instructor'
-          ? 'Modular boundary: approved grants expose scoped read-only task progress and notes only. Remote desktop, embedded terminal, co-editing, and remote code execution are out of scope for the MVP and are not simulated.'
-          : 'Consent boundary: instructors cannot inspect your progress snapshot until you approve their read_only request. Grants auto-expire after 15 minutes and can be revoked immediately at any time. No remote desktop or terminal access exists in this build.'}
+          ? 'Modular boundary: approved grants expose scoped read-only task progress and notes only. Remote desktop, embedded terminal, co-editing, and remote code execution are not connected or simulated.'
+          : 'Consent boundary: instructors cannot inspect your progress snapshot until you approve their read-only request. Grants expire automatically after 15 minutes and can be revoked anytime. No remote desktop or terminal access exists in this build.'}
       </p>
     </section>
   )

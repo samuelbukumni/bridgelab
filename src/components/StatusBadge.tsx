@@ -21,7 +21,7 @@ export function StatusBadge({
 }: StatusBadgeProps) {
   return (
     <span className={`badge badge--${tone}`}>
-      {dot && <span className="badge__dot" aria-hidden="true" />}
+      {dot && <span className={`badge__dot badge__dot--${tone}`} aria-hidden="true" />}
       {children}
     </span>
   )

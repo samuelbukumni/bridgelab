@@ -1,207 +1,268 @@
+import {
+  IconChatBubble,
+  IconCheck,
+  IconClock,
+  IconShield,
+  StatRing,
+} from './Icons'
 import { StatusBadge } from './StatusBadge'
 
 interface PreviewParticipant {
-  handle: string
-  id: string
+  name: string
+  initials: string
   online: boolean
-  lastSeen: string
-  segments: readonly ('done' | 'active' | 'stuck' | 'empty')[]
-  state: 'done' | 'in_progress' | 'stuck' | 'not_started'
-  stateLabel: string
-  tone: 'ready' | 'info' | 'warning' | 'neutral'
+  completed: number
+  total: number
+  stepLabel: string
+  needsHelp?: boolean
 }
 
 const PREVIEW_PARTICIPANTS: readonly PreviewParticipant[] = [
   {
-    handle: 'ada.okonkwo',
-    id: 'usr_9f41a',
+    name: 'Ada Okonkwo',
+    initials: 'AO',
     online: true,
-    lastSeen: '2s ago',
-    segments: ['done', 'done', 'done', 'done'],
-    state: 'done',
-    stateLabel: '4/4 done',
-    tone: 'ready',
+    completed: 5,
+    total: 5,
+    stepLabel: 'All tasks done',
   },
   {
-    handle: 'tunde.balogun',
-    id: 'usr_3c82e',
+    name: 'Tunde Balogun',
+    initials: 'TB',
     online: true,
-    lastSeen: '4s ago',
-    segments: ['done', 'done', 'stuck', 'empty'],
-    state: 'stuck',
-    stateLabel: 'stuck · T03',
-    tone: 'warning',
+    completed: 3,
+    total: 5,
+    stepLabel: 'Needs help · Step 4',
+    needsHelp: true,
   },
   {
-    handle: 'mei.lin',
-    id: 'usr_7b10d',
+    name: 'Mei Lin',
+    initials: 'ML',
     online: true,
-    lastSeen: '3s ago',
-    segments: ['done', 'done', 'active', 'empty'],
-    state: 'in_progress',
-    stateLabel: 'in_progress',
-    tone: 'info',
+    completed: 4,
+    total: 5,
+    stepLabel: 'Working on Step 5',
   },
   {
-    handle: 'sam.okafor',
-    id: 'usr_5a64c',
+    name: 'Sam Okafor',
+    initials: 'SO',
     online: false,
-    lastSeen: '2m ago',
-    segments: ['done', 'empty', 'empty', 'empty'],
-    state: 'not_started',
-    stateLabel: 'idle · 1/4',
-    tone: 'neutral',
+    completed: 2,
+    total: 5,
+    stepLabel: 'Away · 2m',
   },
 ]
 
+const PREVIEW_TASKS = [
+  { label: 'Set up starter project', state: 'done' as const },
+  { label: 'Create /users route', state: 'done' as const },
+  { label: 'Return sample JSON', state: 'done' as const },
+  { label: 'Add a POST route', state: 'next' as const },
+  { label: 'Test with sample payloads', state: 'upcoming' as const },
+]
+
 /**
- * Static illustrative UI preview of the BridgeLab Instructor Session Console.
- * Explicitly labelled as a product preview so it never implies fabricated live data.
+ * Illustrative product card mirroring the approved BridgeLab reference layout:
+ * participants, task checklist, circular amber progress rings, help bubble, and
+ * a timed read-only permission card. Clearly marked as a sample preview.
  */
 export function InstructorBoardPreview() {
   return (
     <figure
-      className="preview-frame"
-      aria-label="Illustrative product preview of the BridgeLab Instructor Session Board"
+      className="preview-card-shell"
+      aria-label="Sample workshop preview showing participants, today's tasks checklist, circular amber progress rings, a help bubble, and an approved read-only permission card"
     >
-      <div className="preview-chrome">
-        <div className="preview-chrome__left">
-          <span className="preview-dots" aria-hidden="true">
-            <span />
-            <span />
-            <span />
+      <div className="preview-card__top">
+        <div className="preview-card__session">
+          <span className="preview-live-pill">
+            <span className="preview-live-pill__dot" aria-hidden="true" />
+            LIVE SAMPLE
           </span>
-          <span className="preview-session-id">
-            session / PostgreSQL RLS &amp; PostgREST Lab
-          </span>
-          <span className="preview-code-pill">JOIN CODE: K7M4-Q9PX</span>
+          <div>
+            <div className="preview-card__title">
+              Python: Build a REST API
+            </div>
+            <div className="preview-card__subline">
+              Join code <strong className="preview-code-inline">K7M4-Q9PX</strong> · Instructor-led
+            </div>
+          </div>
         </div>
 
-        <div className="preview-chrome__right">
+        <div className="preview-card__meta">
+          <div className="avatar-stack" aria-hidden="true">
+            {PREVIEW_PARTICIPANTS.map((p) => (
+              <span
+                key={p.initials}
+                className={
+                  p.needsHelp
+                    ? 'avatar-stack__item avatar-stack__item--amber'
+                    : 'avatar-stack__item'
+                }
+              >
+                {p.initials}
+              </span>
+            ))}
+          </div>
           <StatusBadge tone="ready" dot>
-            polling 4s
+            3 of 4 active
           </StatusBadge>
-          <span className="preview-disclaimer">
-            Product preview · illustrative data
-          </span>
         </div>
       </div>
 
-      <div className="preview-body">
-        <div className="preview-pane">
-          <div className="preview-pane__head">
-            <span className="preview-pane__title">
-              Class progress &amp; presence
-            </span>
-            <span className="mono-label tabular">3 online / 4 joined</span>
+      <div className="preview-card__grid preview-card__grid--three">
+        {/* Left column: Participants + amber progress bars + permission footer */}
+        <div className="preview-col preview-subpanel">
+          <div className="preview-col__head">
+            <span className="mono-label">Participants</span>
+            <span className="mono-label tabular">4 joined</span>
           </div>
 
-          <div className="table-wrap">
-            <table className="preview-table">
-              <thead>
-                <tr>
-                  <th>Participant</th>
-                  <th>Tasks (4)</th>
-                  <th>State</th>
-                  <th>Heartbeat</th>
-                </tr>
-              </thead>
-              <tbody>
-                {PREVIEW_PARTICIPANTS.map((row) => (
-                  <tr key={row.id}>
-                    <td>
-                      <div className="preview-table__name">
+          <div className="preview-participant-list">
+            {PREVIEW_PARTICIPANTS.map((person) => {
+              const pct = Math.round((person.completed / person.total) * 100)
+              return (
+                <div
+                  key={person.name}
+                  className={
+                    person.needsHelp
+                      ? 'preview-participant preview-participant--attention'
+                      : 'preview-participant'
+                  }
+                >
+                  <div className="preview-participant__row-top">
+                    <div className="preview-participant__left">
+                      <span
+                        className={
+                          person.needsHelp
+                            ? 'avatar-circle avatar-circle--amber'
+                            : 'avatar-circle'
+                        }
+                        aria-hidden="true"
+                      >
+                        {person.initials}
                         <span
                           className={
-                            row.online
-                              ? 'presence-dot'
-                              : 'presence-dot presence-dot--idle'
+                            person.online
+                              ? 'avatar-circle__dot'
+                              : 'avatar-circle__dot avatar-circle__dot--idle'
                           }
-                          aria-hidden="true"
                         />
-                        <span>{row.handle}</span>
+                      </span>
+                      <div className="preview-participant__info">
+                        <span className="preview-participant__name">
+                          {person.name}
+                        </span>
+                        <span className="preview-participant__sub">
+                          {person.stepLabel}
+                        </span>
                       </div>
-                    </td>
-                    <td>
-                      <div
-                        className="progress-track"
-                        aria-label={`${row.handle} task progress`}
-                      >
-                        {row.segments.map((seg, idx) => (
-                          <span
-                            key={`${row.id}-${idx}`}
-                            className={
-                              seg === 'empty'
-                                ? 'progress-seg'
-                                : `progress-seg progress-seg--${seg}`
-                            }
-                          />
-                        ))}
-                      </div>
-                    </td>
-                    <td>
-                      <StatusBadge tone={row.tone}>{row.stateLabel}</StatusBadge>
-                    </td>
-                    <td className="cell-mono tabular">{row.lastSeen}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    </div>
+                    <span className="ring-label">
+                      {person.completed}/{person.total}
+                    </span>
+                  </div>
+
+                  <div className="progress-bar" aria-hidden="true">
+                    <div
+                      className="progress-bar__fill"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="preview-permission-foot">
+            <span className="preview-permission-foot__text">
+              Tunde shared read-only notes
+            </span>
+            <span className="badge badge--warning">
+              <IconShield size={13} />
+              With permission
+            </span>
           </div>
         </div>
 
-        <div className="preview-pane">
-          <div className="preview-pane__head">
-            <span className="preview-pane__title">
-              Help queue &amp; consent grant
-            </span>
-            <span className="mono-label">1 open · 1 active grant</span>
+        {/* Middle column: Today's tasks checklist */}
+        <div className="preview-col preview-subpanel">
+          <div className="preview-col__head">
+            <span className="preview-col__title">Today&apos;s tasks</span>
+            <span className="badge badge--warning tabular">3 of 5 done</span>
           </div>
 
-          <div className="preview-card">
-            <div className="preview-card__top">
-              <span className="mono-label">HELP REQUEST · T03</span>
-              <StatusBadge tone="warning">open</StatusBadge>
+          <div className="preview-task-list">
+            {PREVIEW_TASKS.map((item) => (
+              <div
+                key={item.label}
+                className={
+                  item.state === 'done'
+                    ? 'preview-task-row preview-task-row--done'
+                    : 'preview-task-row'
+                }
+              >
+                <span
+                  className={
+                    item.state === 'done'
+                      ? 'check-square check-square--done'
+                      : 'check-square'
+                  }
+                  aria-hidden="true"
+                >
+                  {item.state === 'done' && <IconCheck size={13} />}
+                </span>
+                <span className="preview-task-row__label">{item.label}</span>
+                {item.state === 'next' && (
+                  <span className="preview-next-pill">Next</span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Right column: Session progress rings + help bubble + consent timer card */}
+        <div className="preview-col">
+          <div className="preview-subpanel">
+            <div className="preview-col__head">
+              <span className="preview-col__title">Session progress</span>
             </div>
-            <p className="preview-card__msg">
-              &ldquo;PostgREST returns <code>42501</code> when upserting{' '}
-              <code>task_progress</code> after enabling RLS on the table.&rdquo;
-            </p>
-            <div className="preview-card__meta">
-              <span>tunde.balogun · usr_3c82e</span>
-              <span>task: Verify JWT policy</span>
+            <div className="stat-rings-row">
+              <StatRing percent={80} label="Tasks" size={64} />
+              <StatRing percent={60} label="Questions" size={64} />
+              <StatRing percent={75} label="Active" size={64} />
             </div>
           </div>
 
-          <div className="preview-card preview-card--consent">
-            <div className="preview-card__top">
-              <span className="mono-label mono-label--accent">
-                PERMISSION GRANT · READ_ONLY
+          <div className="help-bubble help-bubble--lifted">
+            <div className="help-bubble__head">
+              <span className="help-bubble__author">
+                <IconChatBubble size={16} />
+                Tunde B.
               </span>
-              <span className="countdown-pill">14:22 left</span>
+              <span className="mono-label tabular">2m ago</span>
             </div>
-            <p className="preview-card__msg">
-              Participant approved scoped read-only task &amp; progress snapshot.
-              Participant retains immediate revoke control.
+            <div className="help-bubble__row">
+              <p className="help-bubble__quote">
+                Need a hand with the POST route — getting a validation error.
+              </p>
+              <span className="preview-help-chip">Help</span>
+            </div>
+          </div>
+
+          <div className="permission-preview-card">
+            <div className="permission-preview-card__top">
+              <span className="permission-preview-card__title">
+                <IconShield size={17} style={{ color: 'var(--accent)' }} />
+                Read-only help active
+              </span>
+              <span className="countdown-pill countdown-pill--compact">
+                <IconClock size={14} />
+                14:22 left
+              </span>
+            </div>
+            <p className="permission-preview-card__desc">
+              Scoped to task statuses &amp; notes. Tunde can revoke anytime.
             </p>
-            <div className="preview-audit">
-              <div className="preview-audit__line">
-                <span className="preview-audit__action">
-                  permission.approved
-                </span>
-                <span className="tabular">09:41:18 UTC</span>
-              </div>
-              <div className="preview-audit__line">
-                <span className="preview-audit__action">
-                  permission.requested
-                </span>
-                <span className="tabular">09:41:04 UTC</span>
-              </div>
-              <div className="preview-audit__line">
-                <span className="preview-audit__action">help.requested</span>
-                <span className="tabular">09:40:49 UTC</span>
-              </div>
-            </div>
           </div>
         </div>
       </div>

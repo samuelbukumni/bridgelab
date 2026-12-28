@@ -1,237 +1,124 @@
+import {
+  BrandLogoMark,
+  HeadlineUnderline,
+  IconArrowRight,
+  IconCheck,
+  IconCodeBadge,
+  IconEye,
+  IconShield,
+  IconSparkle,
+} from '../components/Icons'
 import { InstructorBoardPreview } from '../components/InstructorBoardPreview'
 import { Navbar } from '../components/Navbar'
-import { StatusBadge } from '../components/StatusBadge'
-import { authConfig, useAuthSession } from '../lib/auth'
-import { dataApiConfig } from '../lib/postgrest'
+import { useAuthSession } from '../lib/auth'
 import { Link } from '../lib/router'
 
 export function LandingPage() {
   const { data } = useAuthSession()
-  const backendReady = authConfig.isConfigured && dataApiConfig.isConfigured
 
   return (
     <div className="page-shell">
       <Navbar />
 
       <main>
-        <div className="landing-hero-wrap">
-          <div className="landing-container">
-            <section className="hero" aria-labelledby="landing-headline">
-              <div className="hero__top">
-                <div className="hero__copy">
-                  <p className="mono-label mono-label--accent">
-                    BridgeLab · Live Technical Workshop Console
-                  </p>
-                  <h1 id="landing-headline" className="hero__title">
-                    Bridging the gap between learning and doing.
-                  </h1>
-                  <p className="hero__lede">
-                    Run hands-on labs where instructors distribute tasks, track
-                    class progress through polling, triage help requests, and
-                    request revocable read-only access to assist stuck
-                    participants — without halting the room.
-                  </p>
+        <div className="landing-container">
+          <section className="hero" aria-labelledby="landing-headline">
+            <div className="hero__copy">
+              <h1 id="landing-headline" className="hero__title">
+                <span className="hero__title-line">
+                  Learn by doing,
+                  <IconSparkle size={22} className="hero__sparkle" />
+                </span>
+                <span className="hero__title-accent">
+                  together.
+                  <HeadlineUnderline className="hero__underline" />
+                </span>
+              </h1>
+              <p className="hero__lede">
+                Live technical sessions where instructors help participants
+                build skills step-by-step — with explicit, revocable permission
+                to review progress and unblock questions together.
+              </p>
 
-                  <div className="hero__actions">
-                    {data ? (
-                      <Link
-                        to="/app"
-                        id="hero-open-app"
-                        className="btn btn--primary btn--lg"
-                      >
-                        Open workshop console
-                      </Link>
-                    ) : (
-                      <>
-                        <Link
-                          to="/sign-up"
-                          id="hero-create-account"
-                          className="btn btn--primary btn--lg"
-                        >
-                          Create account
-                        </Link>
-                        <Link
-                          to="/sign-in"
-                          id="hero-sign-in"
-                          className="btn btn--secondary btn--lg"
-                        >
-                          Sign in
-                        </Link>
-                      </>
-                    )}
-                    <Link
-                      to="/app/instructor"
-                      id="hero-protected-app"
-                      className="btn btn--ghost btn--lg"
-                    >
-                      Open /app
-                    </Link>
-                  </div>
-                </div>
-
-                <aside
-                  className="hero__specs"
-                  aria-label="Technical architecture summary"
+              <div className="hero__actions">
+                <Link
+                  to={data ? '/app/instructor' : '/sign-up'}
+                  id="hero-create-session"
+                  className="btn btn--primary btn--lg"
                 >
-                  <div className="hero__spec-row">
-                    <span className="hero__spec-key">Runtime stack</span>
-                    <span className="hero__spec-val">
-                      AWS Amplify Gen 3 · Postgres 17 · PostgREST
-                    </span>
-                  </div>
-                  <div className="hero__spec-row">
-                    <span className="hero__spec-key">Authorization</span>
-                    <span className="hero__spec-val">
-                      Better Auth JWT + deny-by-default RLS
-                    </span>
-                  </div>
-                  <div className="hero__spec-row">
-                    <span className="hero__spec-key">Assistance boundary</span>
-                    <span className="hero__spec-val">
-                      15m read-only grant · participant revocable
-                    </span>
-                  </div>
-                </aside>
+                  {data ? 'Open your sessions' : 'Create free session'}
+                  <IconArrowRight size={18} />
+                </Link>
+                <Link
+                  to={
+                    data
+                      ? '/app/participant'
+                      : '/sign-in?next=%2Fapp%2Fparticipant'
+                  }
+                  id="hero-join-code"
+                  className="btn btn--ghost btn--lg hero__join-link"
+                >
+                  <IconCodeBadge size={19} />
+                  <span className="hero__join-label">I have a join code</span>
+                </Link>
               </div>
+            </div>
 
-              <InstructorBoardPreview />
-            </section>
-          </div>
+            <InstructorBoardPreview />
+          </section>
         </div>
 
         <section
-          id="workflow"
+          id="how-it-works"
           className="landing-section"
-          aria-labelledby="workflow-heading"
+          aria-labelledby="steps-heading"
         >
           <div className="landing-container">
-            <div className="section-header">
-              <div>
-                <p className="mono-label mono-label--accent">01 — 03 Workflow</p>
-                <h2 id="workflow-heading">
-                  Built for live rooms, not passive course checklists.
-                </h2>
-              </div>
-              <p className="section-header__desc">
-                Every session runs through typed PostgreSQL RPCs and
-                Row-Level Security policies. No WebSocket servers required in
-                the MVP — predictable 4-second polling keeps the instructor
-                console and participant views synchronized.
+            <div className="section-intro">
+              <span className="mono-label mono-label--amber">How it works</span>
+              <h2 id="steps-heading">
+                Three calm steps from kickoff to finished project.
+              </h2>
+              <p>
+                Built for live cohorts, study groups, and hands-on classes where
+                everyone is actually building — not just watching slides.
               </p>
             </div>
 
-            <div className="workflow-sequence">
-              <article className="workflow-step">
-                <span className="workflow-step__num">01</span>
-                <div className="workflow-step__body">
-                  <h3>Open a session with a one-time join code</h3>
+            <div className="steps-list">
+              <article className="step-row">
+                <span className="step-row__num">01</span>
+                <div className="step-row__content">
+                  <h3>Open a session and share a join code</h3>
                   <p>
-                    Instructors create a session and publish ordered exercises.
-                    PostgreSQL generates an unambiguous 8-character code,
-                    stores only its SHA-256 digest, and returns the plaintext
-                    code once to share with the room.
+                    Create a workshop in seconds, add ordered hands-on tasks,
+                    and share a single join code with your room. Learners jump
+                    straight into the checklist with no setup friction.
                   </p>
-                </div>
-                <div className="workflow-artifact" aria-hidden="true">
-                  <div className="workflow-artifact__head">
-                    <span>POST /rest/rpc/create_session</span>
-                    <span>SECURITY DEFINER</span>
-                  </div>
-                  <div>
-                    <span className="workflow-artifact__key">join_code: </span>
-                    <span className="workflow-artifact__accent">
-                      &quot;K7M4-Q9PX&quot;
-                    </span>
-                    <span className="workflow-artifact__key"> (shown once)</span>
-                  </div>
-                  <div>
-                    <span className="workflow-artifact__key">stored_as: </span>
-                    <span className="workflow-artifact__val">
-                      sha256(normalized_code)
-                    </span>
-                  </div>
-                  <div>
-                    <span className="workflow-artifact__key">session_ttl: </span>
-                    <span className="workflow-artifact__val">8 hours</span>
-                  </div>
                 </div>
               </article>
 
-              <article className="workflow-step">
-                <span className="workflow-step__num">02</span>
-                <div className="workflow-step__body">
-                  <h3>Monitor progress, heartbeats, and queued blockers</h3>
+              <article className="step-row">
+                <span className="step-row__num">02</span>
+                <div className="step-row__content">
+                  <h3>Follow progress and spot blockers early</h3>
                   <p>
-                    Participants join with the code, update each task across{' '}
-                    <code>not_started</code>, <code>in_progress</code>,{' '}
-                    <code>done</code>, or <code>stuck</code>, send periodic
-                    presence heartbeats, and submit scoped help requests linked
-                    to the exact task blocking them.
+                    As participants check off tasks and leave quick notes, you
+                    see who is cruising and who needs a hand. Anyone who gets
+                    stuck can raise a quiet help request tied to the exact step.
                   </p>
-                </div>
-                <div className="workflow-artifact" aria-hidden="true">
-                  <div className="workflow-artifact__head">
-                    <span>POLLING LOOP · 4000ms</span>
-                    <span>RLS SCOPED</span>
-                  </div>
-                  <div>
-                    <span className="workflow-artifact__key">progress: </span>
-                    <span className="workflow-artifact__val">
-                      upsert(task_id, user_id, status, note)
-                    </span>
-                  </div>
-                  <div>
-                    <span className="workflow-artifact__key">presence: </span>
-                    <span className="workflow-artifact__val">
-                      rpc/heartbeat -&gt; last_seen_at
-                    </span>
-                  </div>
-                  <div>
-                    <span className="workflow-artifact__key">triage: </span>
-                    <span className="workflow-artifact__accent">
-                      open -&gt; claimed -&gt; resolved
-                    </span>
-                  </div>
                 </div>
               </article>
 
-              <article className="workflow-step">
-                <span className="workflow-step__num">03</span>
-                <div className="workflow-step__body">
-                  <h3>Assist with explicit, revocable read-only consent</h3>
+              <article className="step-row">
+                <span className="step-row__num">03</span>
+                <div className="step-row__content">
+                  <h3>Help one learner without stopping the class</h3>
                   <p>
-                    When a participant needs help, the instructor requests a{' '}
-                    <code>read_only</code> grant. Only the target participant
-                    can approve, deny, or revoke it. Approval grants a
-                    15-minute read-only view of tasks and progress notes behind
-                    the <code>WorkspaceProvider</code> boundary.
+                    Ask for a timed, read-only look at their task progress and
+                    notes. Nothing opens until they approve it, and they can end
+                    access whenever they are ready to continue on their own.
                   </p>
-                </div>
-                <div className="workflow-artifact" aria-hidden="true">
-                  <div className="workflow-artifact__head">
-                    <span>CONSENT &amp; AUDIT LOG</span>
-                    <span>APPEND-ONLY</span>
-                  </div>
-                  <div>
-                    <span className="workflow-artifact__key">scope: </span>
-                    <span className="workflow-artifact__accent">read_only</span>
-                    <span className="workflow-artifact__key">
-                      {' '}
-                      (task status + notes)
-                    </span>
-                  </div>
-                  <div>
-                    <span className="workflow-artifact__key">authority: </span>
-                    <span className="workflow-artifact__val">
-                      participant_id = auth.uid()
-                    </span>
-                  </div>
-                  <div>
-                    <span className="workflow-artifact__key">audit: </span>
-                    <span className="workflow-artifact__val">
-                      requested · approved · revoked · expired
-                    </span>
-                  </div>
                 </div>
               </article>
             </div>
@@ -244,104 +131,107 @@ export function LandingPage() {
           aria-labelledby="consent-heading"
         >
           <div className="landing-container">
-            <div className="section-header">
-              <div>
-                <p className="mono-label mono-label--accent">
-                  Permission &amp; Consent Model
-                </p>
-                <h2 id="consent-heading">
-                  Participant authority enforced in PostgreSQL, not UI prose.
-                </h2>
-              </div>
-              <p className="section-header__desc">
-                Instructors cannot silently inspect a participant&apos;s
-                workspace or alter consent records. Every transition runs inside
-                auditable <code>SECURITY DEFINER</code> RPCs with immutable
-                audit-log entries.
+            <div className="section-intro">
+              <span className="mono-label mono-label--amber">
+                Consent-first assistance
+              </span>
+              <h2 id="consent-heading">
+                Learners stay in control of their workspace.
+              </h2>
+              <p>
+                Getting help should feel supportive, never intrusive. BridgeLab
+                is designed so instructors only view what a participant
+                explicitly shares, for a clear window of time.
               </p>
             </div>
 
-            <div className="consent-grid">
-              <div className="arch-panel">
-                <div className="arch-panel__head">
-                  <h3>Grant lifecycle &amp; RLS invariants</h3>
-                  <StatusBadge tone="ready">PostgreSQL RLS</StatusBadge>
+            <div className="consent-layout">
+              <article className="consent-card">
+                <div className="consent-card__head">
+                  <span className="consent-icon-wrap" aria-hidden="true">
+                    <IconShield size={20} />
+                  </span>
+                  <h3>Clear, revocable permission</h3>
                 </div>
 
-                <div className="state-flow" aria-label="Permission state flow">
-                  <span className="state-flow__node">requested</span>
-                  <span className="state-flow__arrow" aria-hidden="true">
-                    -&gt;
+                <div
+                  className="consent-flow"
+                  aria-label="Permission approval lifecycle"
+                >
+                  <span className="consent-flow__step">Instructor asks</span>
+                  <span className="consent-flow__arrow" aria-hidden="true">
+                    <IconArrowRight size={15} />
                   </span>
-                  <span className="state-flow__node state-flow__node--accent">
-                    approved (15m)
+                  <span className="consent-flow__step consent-flow__step--amber">
+                    Learner approves (15 min)
                   </span>
-                  <span className="state-flow__arrow" aria-hidden="true">
-                    -&gt;
+                  <span className="consent-flow__arrow" aria-hidden="true">
+                    <IconArrowRight size={15} />
                   </span>
-                  <span className="state-flow__node">revoked / expired</span>
+                  <span className="consent-flow__step">Revoked or expires</span>
                 </div>
 
-                <ul className="invariant-list">
+                <ul className="consent-list">
                   <li>
-                    <strong>Consent authority</strong>
-                    <span>Only target participant can approve, deny, revoke</span>
+                    <IconCheck size={17} className="consent-list__icon" />
+                    <span>
+                      <strong>Learner decides every time:</strong> only the
+                      participant can approve, decline, or revoke an assistance
+                      request.
+                    </span>
                   </li>
                   <li>
-                    <strong>Audit log immutability</strong>
-                    <span>Zero direct client inserts; written by RPCs only</span>
+                    <IconCheck size={17} className="consent-list__icon" />
+                    <span>
+                      <strong>Automatic 15-minute timer:</strong> every grant
+                      counts down visibly and ends automatically when time runs
+                      out.
+                    </span>
                   </li>
                   <li>
-                    <strong>Anonymous access</strong>
-                    <span>All public tables revoke anon privileges</span>
-                  </li>
-                  <li>
-                    <strong>Join code storage</strong>
-                    <span>SHA-256 hex digest only; plaintext never stored</span>
+                    <IconCheck size={17} className="consent-list__icon" />
+                    <span>
+                      <strong>Transparent session history:</strong> every
+                      request, approval, and revocation is logged so nothing
+                      happens silently.
+                    </span>
                   </li>
                 </ul>
-              </div>
+              </article>
 
-              <div className="arch-panel">
-                <div className="arch-panel__head">
-                  <h3>Honest MVP scope &amp; workspace boundary</h3>
-                  <StatusBadge tone={backendReady ? 'ready' : 'unconnected'}>
-                    {backendReady
-                      ? 'Backend configured'
-                      : 'Env config required'}
-                  </StatusBadge>
+              <article className="consent-card">
+                <div className="consent-card__head">
+                  <span className="consent-icon-wrap" aria-hidden="true">
+                    <IconEye size={20} />
+                  </span>
+                  <h3>Honest about what is shared</h3>
                 </div>
 
                 <p className="panel__description">
-                  BridgeLab separates session orchestration from external
-                  workspace runtimes via <code>src/workspace/</code>. In this
-                  MVP, granted access exposes a scoped read-only task/progress
-                  snapshot — never a fake terminal or simulated desktop.
+                  Today, approving help opens a calm, read-only view of your
+                  task statuses, personal notes, and help messages — just enough
+                  context to unblock you quickly.
                 </p>
 
-                <ul className="invariant-list">
+                <ul className="consent-list">
                   <li>
-                    <strong>Wired in this build</strong>
+                    <IconCheck size={17} className="consent-list__icon" />
                     <span>
-                      Auth, sessions, tasks, progress, heartbeats, help,
-                      permissions, audit log
+                      <strong>Included today:</strong> live sessions with join
+                      codes, step-by-step checklists, progress tracking,
+                      presence indicators, help queue, and timed read-only help.
                     </span>
                   </li>
                   <li>
-                    <strong>Read-only assistance view</strong>
+                    <IconCheck size={17} className="consent-list__icon" />
                     <span>
-                      Participant task statuses, notes &amp; active blockers
-                    </span>
-                  </li>
-                  <li>
-                    <strong>Out of scope for MVP</strong>
-                    <span>
-                      Remote desktop, embedded terminal, co-editing, code
-                      runners
+                      <strong>No silent takeover:</strong> BridgeLab never
+                      watches your screen, opens a hidden terminal, or edits
+                      your files behind the scenes.
                     </span>
                   </li>
                 </ul>
-              </div>
+              </article>
             </div>
           </div>
         </section>
@@ -349,14 +239,15 @@ export function LandingPage() {
 
       <footer className="site-footer">
         <div className="site-footer__inner">
-          <span>
-            BridgeLab · Bridging the gap between learning and doing.
-          </span>
+          <div className="site-footer__brand">
+            <BrandLogoMark size={24} />
+            <strong>BridgeLab</strong>
+            <span>Bridging the gap between learning and doing.</span>
+          </div>
           <div className="site-footer__links">
             <Link to="/sign-in">Sign in</Link>
             <Link to="/sign-up">Create account</Link>
-            <Link to="/app">Console</Link>
-            <span>MIT · AWS Amplify Gen 3</span>
+            <Link to="/app">Open app</Link>
           </div>
         </div>
       </footer>

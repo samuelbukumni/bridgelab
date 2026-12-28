@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { IconClock, IconShield } from '../components/Icons'
 import { StatusBadge, type BadgeTone } from '../components/StatusBadge'
 import type {
   HelpRequestRow,
@@ -390,18 +391,20 @@ export function ParticipantDashboard({
     await poll.refresh()
   }
 
+  const hasPendingGrant = pendingGrants.length > 0
+
   return (
-    <div className="stack" id="participant-dashboard">
+    <div className="stack stack--lg" id="participant-dashboard">
       <div className="console-header">
         <div>
-          <p className="mono-label mono-label--accent">Participant workspace</p>
+          <p className="mono-label mono-label--amber">Participant</p>
           <h1 className="console-header__title">
             {selectedSession ? selectedSession.title : 'Join a Live Session'}
           </h1>
           <p className="console-header__desc">
             {selectedSession?.description
               ? selectedSession.description
-              : 'Enter an instructor join code to attach to a workshop, track your task progress, request help when stuck, and control read-only access.'}
+              : 'Enter your instructor’s join code to view workshop tasks, track progress, ask for help, and manage read-only access.'}
           </p>
         </div>
 
@@ -420,13 +423,13 @@ export function ParticipantDashboard({
               {heartbeatError
                 ? 'Heartbeat failed'
                 : lastHeartbeatAt
-                  ? `Presence ${formatRelativeAge(lastHeartbeatAt, nowMs)}`
-                  : 'Presence pending'}
+                  ? `Active ${formatRelativeAge(lastHeartbeatAt, nowMs)}`
+                  : 'Connecting…'}
             </StatusBadge>
             <button
               type="button"
               id="participant-refresh-btn"
-              className="btn btn--secondary btn--sm"
+              className="btn-text"
               onClick={() => void poll.refresh()}
               disabled={poll.isLoading || poll.isRefreshing}
             >
@@ -448,15 +451,121 @@ export function ParticipantDashboard({
         </div>
       )}
 
+      {/* High-priority consent banners when instructor requests or holds active access */}
+      {pendingGrants.map((grant, index) => (
+        <section
+          key={grant.id}
+          className="panel panel--attention"
+          role="alert"
+          aria-labelledby={`pending-grant-${grant.id}`}
+        >
+          <div className="panel__header">
+            <div className="consent-card__head">
+              <span className="consent-icon-wrap" aria-hidden="true">
+                <IconShield size={20} />
+              </span>
+              <div>
+                <p className="mono-label mono-label--amber">
+                  Permission requested
+                </p>
+                <h2 id={`pending-grant-${grant.id}`} className="panel__title">
+                  Your instructor asked for a read-only look
+                </h2>
+              </div>
+            </div>
+            <StatusBadge tone="warning">Read-only · 15 min</StatusBadge>
+          </div>
+          <p className="panel__description">
+            Approving lets your instructor view your task statuses, personal
+            notes, and help messages for <strong>15 minutes</strong>. No remote
+            desktop or terminal access exists, and you can revoke access anytime
+            with one click.
+          </p>
+          <div className="cell-actions">
+            <button
+              type="button"
+              id={`approve-grant-${grant.id}`}
+              className={
+                index === 0
+                  ? 'btn btn--primary btn--sm'
+                  : 'btn btn--subtle btn--sm'
+              }
+              disabled={busyKey === `decide-${grant.id}`}
+              onClick={() => void handleDecidePermission(grant.id, 'approve')}
+            >
+              {busyKey === `decide-${grant.id}`
+                ? 'Approving…'
+                : 'Approve (15 min)'}
+            </button>
+            <button
+              type="button"
+              id={`deny-grant-${grant.id}`}
+              className="btn-text btn-text--danger"
+              disabled={busyKey === `decide-${grant.id}`}
+              onClick={() => void handleDecidePermission(grant.id, 'deny')}
+            >
+              Decline request
+            </button>
+          </div>
+        </section>
+      ))}
+
+      {activeApprovedGrants.map((grant) => (
+        <section
+          key={grant.id}
+          className="panel panel--attention"
+          role="status"
+          aria-labelledby={`active-grant-${grant.id}`}
+        >
+          <div className="panel__header">
+            <div className="consent-card__head">
+              <span className="consent-icon-wrap" aria-hidden="true">
+                <IconShield size={20} />
+              </span>
+              <div>
+                <p className="mono-label mono-label--amber">
+                  Read-only access active
+                </p>
+                <h2 id={`active-grant-${grant.id}`} className="panel__title">
+                  Instructor can view your progress &amp; notes
+                </h2>
+              </div>
+            </div>
+            <span className="countdown-pill">
+              <IconClock size={16} />
+              {formatCountdown(grant.expires_at, nowMs)} left
+            </span>
+          </div>
+          <div className="callout__row">
+            <p className="panel__description">
+              Approved at {formatClockTime(grant.decided_at)} · expires at{' '}
+              {formatClockTime(grant.expires_at)}. Revoking ends access
+              immediately.
+            </p>
+            <button
+              type="button"
+              id={`revoke-grant-${grant.id}`}
+              className="btn-text btn-text--danger"
+              disabled={busyKey === `revoke-${grant.id}`}
+              onClick={() => void handleRevokePermission(grant.id)}
+            >
+              {busyKey === `revoke-${grant.id}`
+                ? 'Revoking…'
+                : 'Revoke access now'}
+            </button>
+          </div>
+        </section>
+      ))}
+
       <section className="panel" aria-labelledby="participant-join-heading">
         <div className="panel__header">
           <div>
-            <p className="mono-label">RPC · public.join_session</p>
+            <p className="mono-label">Join workshop</p>
             <h2 id="participant-join-heading" className="panel__title">
-              Join a session by code
+              Enter a join code
             </h2>
           </div>
-          <StatusBadge tone="neutral">Case-insensitive · SHA-256</StatusBadge>
+          <StatusBadge tone="neutral">Case-insensitive</StatusBadge>
         </div>
 
         <form
@@ -481,7 +590,11 @@ export function ParticipantDashboard({
           <button
             type="submit"
             id="participant-join-submit"
-            className="btn btn--primary btn--sm"
+            className={
+              !selectedSession && !hasPendingGrant
+                ? 'btn btn--primary btn--sm'
+                : 'btn btn--subtle btn--sm'
+            }
             disabled={isJoining}
           >
             {isJoining ? 'Joining…' : 'Join session'}
@@ -497,7 +610,7 @@ export function ParticipantDashboard({
             </span>
             <button
               type="button"
-              className="btn btn--secondary btn--xs"
+              className="btn-text"
               onClick={() => void poll.refresh()}
             >
               Retry
@@ -506,109 +619,20 @@ export function ParticipantDashboard({
         </div>
       )}
 
-      {/* High-priority consent banners when instructor requests or holds active access */}
-      {pendingGrants.map((grant) => (
-        <section
-          key={grant.id}
-          className="panel panel--warning"
-          role="alert"
-          aria-labelledby={`pending-grant-${grant.id}`}
-        >
-          <div className="panel__header">
-            <div>
-              <p className="mono-label">Consent decision required</p>
-              <h2 id={`pending-grant-${grant.id}`} className="panel__title">
-                Instructor requested read-only workspace access
-              </h2>
-            </div>
-            <StatusBadge tone="warning">scope: {grant.scope}</StatusBadge>
-          </div>
-          <p className="panel__description">
-            Approving lets your session instructor inspect your task statuses,
-            personal notes, and help context in read-only mode for{' '}
-            <strong>15 minutes</strong>. No remote desktop or terminal access
-            exists, and you can revoke access immediately at any time.
-          </p>
-          <div className="cell-actions">
-            <button
-              type="button"
-              id={`approve-grant-${grant.id}`}
-              className="btn btn--accent btn--sm"
-              disabled={busyKey === `decide-${grant.id}`}
-              onClick={() => void handleDecidePermission(grant.id, 'approve')}
-            >
-              {busyKey === `decide-${grant.id}`
-                ? 'Approving…'
-                : 'Approve (15 min)'}
-            </button>
-            <button
-              type="button"
-              id={`deny-grant-${grant.id}`}
-              className="btn btn--danger btn--sm"
-              disabled={busyKey === `decide-${grant.id}`}
-              onClick={() => void handleDecidePermission(grant.id, 'deny')}
-            >
-              Deny request
-            </button>
-          </div>
-        </section>
-      ))}
-
-      {activeApprovedGrants.map((grant) => (
-        <section
-          key={grant.id}
-          className="panel panel--accent"
-          role="status"
-          aria-labelledby={`active-grant-${grant.id}`}
-        >
-          <div className="panel__header">
-            <div>
-              <p className="mono-label mono-label--accent">
-                Active read-only grant
-              </p>
-              <h2 id={`active-grant-${grant.id}`} className="panel__title">
-                Instructor can view your task progress &amp; notes
-              </h2>
-            </div>
-            <span className="countdown-pill">
-              {formatCountdown(grant.expires_at, nowMs)} remaining
-            </span>
-          </div>
-          <div className="callout__row">
-            <p className="panel__description">
-              Approved at {formatClockTime(grant.decided_at)} · expires at{' '}
-              {formatClockTime(grant.expires_at)}. Revoking takes effect
-              immediately and appends an audit entry.
-            </p>
-            <button
-              type="button"
-              id={`revoke-grant-${grant.id}`}
-              className="btn btn--danger btn--sm"
-              disabled={busyKey === `revoke-${grant.id}`}
-              onClick={() => void handleRevokePermission(grant.id)}
-            >
-              {busyKey === `revoke-${grant.id}`
-                ? 'Revoking…'
-                : 'Revoke access now'}
-            </button>
-          </div>
-        </section>
-      ))}
-
       {!selectedSession ? (
         <div className="empty-state">
           <p className="empty-state__title">No session joined yet</p>
           <p className="empty-state__desc">
-            Enter a join code above to load your instructor&apos;s tasks,
-            start sending presence heartbeats, and enable help/consent controls.
+            Enter a join code above to load your instructor&apos;s checklist,
+            share your progress, and ask for help whenever you need a hand.
           </p>
         </div>
       ) : poll.isLoading && !poll.data ? (
         <div className="empty-state" role="status">
           <p className="empty-state__title">Loading session workspace…</p>
           <p className="empty-state__desc">
-            Fetching assigned tasks, your progress, help requests, and
-            permission grants from Amplify Gen 3 PostgREST.
+            Fetching workshop tasks, your progress, help requests, and
+            permission history.
           </p>
         </div>
       ) : (
@@ -620,25 +644,22 @@ export function ParticipantDashboard({
             >
               <div className="panel__header">
                 <div>
-                  <p className="mono-label">Hands-on progress · 4s poll</p>
+                  <p className="mono-label">Your checklist · 4s sync</p>
                   <h2 id="participant-tasks-heading" className="panel__title">
                     Assigned tasks ({tasks.length})
                   </h2>
                 </div>
                 <span className="row-item__meta">
-                  Session expires {formatShortDateTime(selectedSession.expires_at)}
+                  Ends {formatShortDateTime(selectedSession.expires_at)}
                 </span>
               </div>
 
               {tasks.length === 0 ? (
                 <div className="empty-state">
-                  <p className="empty-state__title">
-                    No tasks published yet
-                  </p>
+                  <p className="empty-state__title">No tasks published yet</p>
                   <p className="empty-state__desc">
-                    Your instructor has not added tasks to this session yet.
-                    This view polls every 4 seconds and will update
-                    automatically.
+                    Your instructor has not added tasks yet. This list refreshes
+                    automatically every few seconds.
                   </p>
                 </div>
               ) : (
@@ -657,11 +678,18 @@ export function ParticipantDashboard({
                     const isSaving = busyKey === `progress-${task.id}`
 
                     return (
-                      <article key={task.id} className="row-item">
+                      <article
+                        key={task.id}
+                        className={
+                          currentStatus === 'stuck'
+                            ? 'row-item row-item--attention'
+                            : 'row-item'
+                        }
+                      >
                         <div className="row-item__top">
                           <div>
                             <span className="mono-label">
-                              Task {String(idx + 1).padStart(2, '0')}
+                              Step {String(idx + 1).padStart(2, '0')}
                             </span>
                             <h3 className="row-item__title">{task.title}</h3>
                           </div>
@@ -711,7 +739,7 @@ export function ParticipantDashboard({
                             id={`task-note-${task.id}`}
                             type="text"
                             className="input"
-                            placeholder="Optional note or error output (visible to instructor if you grant read-only access)"
+                            placeholder="Optional note or error message (shared only if you approve read-only access)"
                             value={currentNote}
                             onChange={(e) =>
                               setNoteDrafts((prev) => ({
@@ -724,7 +752,7 @@ export function ParticipantDashboard({
                           />
                           <button
                             type="button"
-                            className="btn btn--secondary btn--sm"
+                            className="btn-text btn-text--amber"
                             disabled={isSaving || !noteDirty}
                             onClick={() =>
                               void handleProgressUpdate(
@@ -750,7 +778,7 @@ export function ParticipantDashboard({
             >
               <div className="panel__header">
                 <div>
-                  <p className="mono-label">RPC · public.request_help</p>
+                  <p className="mono-label mono-label--amber">Need a hand?</p>
                   <h2 id="participant-help-heading" className="panel__title">
                     Ask instructor for help
                   </h2>
@@ -764,7 +792,7 @@ export function ParticipantDashboard({
               >
                 <div className="field">
                   <label htmlFor="help-task-select">
-                    <span>Related task</span>
+                    <span>Related step</span>
                     <span className="field__hint">optional</span>
                   </label>
                   <select
@@ -781,10 +809,10 @@ export function ParticipantDashboard({
                     }}
                     disabled={isSubmittingHelp}
                   >
-                    <option value="">General session question</option>
+                    <option value="">General workshop question</option>
                     {tasks.map((t, idx) => (
                       <option key={t.id} value={t.id}>
-                        Task {idx + 1}: {t.title}
+                        Step {idx + 1}: {t.title}
                       </option>
                     ))}
                   </select>
@@ -797,7 +825,7 @@ export function ParticipantDashboard({
                   <textarea
                     id="help-message-input"
                     className="textarea"
-                    placeholder="Paste the exact error code or step where you are stuck…"
+                    placeholder="Share the error message or step where you got stuck…"
                     value={helpMessage}
                     onChange={(e) => setHelpMessage(e.target.value)}
                     maxLength={2000}
@@ -806,16 +834,22 @@ export function ParticipantDashboard({
                   />
                 </div>
 
-                <button
-                  type="submit"
-                  id="participant-request-help-btn"
-                  className="btn btn--primary btn--sm"
-                  disabled={
-                    isSubmittingHelp || selectedSession.status !== 'active'
-                  }
-                >
-                  {isSubmittingHelp ? 'Sending…' : 'Submit help request'}
-                </button>
+                <div>
+                  <button
+                    type="submit"
+                    id="participant-request-help-btn"
+                    className={
+                      !hasPendingGrant
+                        ? 'btn btn--primary btn--sm'
+                        : 'btn btn--subtle btn--sm'
+                    }
+                    disabled={
+                      isSubmittingHelp || selectedSession.status !== 'active'
+                    }
+                  >
+                    {isSubmittingHelp ? 'Sending…' : 'Send help request'}
+                  </button>
+                </div>
               </form>
 
               <div className="stack">
@@ -828,7 +862,14 @@ export function ParticipantDashboard({
                   </p>
                 ) : (
                   helpRequests.map((hr) => (
-                    <div key={hr.id} className="row-item">
+                    <div
+                      key={hr.id}
+                      className={
+                        hr.status === 'open'
+                          ? 'row-item row-item--attention'
+                          : 'row-item'
+                      }
+                    >
                       <div className="row-item__top">
                         <StatusBadge
                           tone={
@@ -838,6 +879,7 @@ export function ParticipantDashboard({
                                 ? 'info'
                                 : 'warning'
                           }
+                          dot={hr.status === 'resolved'}
                         >
                           {hr.status}
                         </StatusBadge>
@@ -847,7 +889,7 @@ export function ParticipantDashboard({
                       </div>
                       {hr.task_id && (
                         <span className="row-item__meta">
-                          Task:{' '}
+                          Step:{' '}
                           {taskTitleById[hr.task_id] ?? shortId(hr.task_id)}
                         </span>
                       )}
@@ -856,7 +898,7 @@ export function ParticipantDashboard({
                         <div>
                           <button
                             type="button"
-                            className="btn btn--ghost btn--xs"
+                            className="btn-text"
                             disabled={busyKey === `resolve-${hr.id}`}
                             onClick={() => void handleResolveHelp(hr.id)}
                           >
@@ -879,7 +921,7 @@ export function ParticipantDashboard({
           >
             <div className="panel__header">
               <div>
-                <p className="mono-label">Consent ledger</p>
+                <p className="mono-label">Consent history</p>
                 <h2
                   id="participant-permissions-heading"
                   className="panel__title"
@@ -889,9 +931,8 @@ export function ParticipantDashboard({
               </div>
             </div>
             <p className="panel__description">
-              Every approval, denial, and revocation writes an immutable audit
-              record on the server (full session audit-log queries are scoped
-              to the instructor under PostgreSQL RLS).
+              Every approval, denial, and revocation is recorded automatically so
+              you always know who viewed your task progress and when.
             </p>
 
             {grants.length === 0 ? (
@@ -900,9 +941,9 @@ export function ParticipantDashboard({
                   No permission requests received
                 </p>
                 <p className="empty-state__desc">
-                  If your instructor requests read-only access to help debug a
-                  task, the request will appear here and at the top of your
-                  workspace for approval.
+                  If your instructor requests read-only access to help with a
+                  task, you will see it here and at the top of your workspace to
+                  approve or decline.
                 </p>
               </div>
             ) : (
@@ -935,23 +976,31 @@ export function ParticipantDashboard({
                           </td>
                           <td className="cell-mono">{grant.scope}</td>
                           <td>
-                            <StatusBadge tone={grantTone(displayStatus)}>
+                            <StatusBadge
+                              tone={grantTone(displayStatus)}
+                              dot={displayStatus === 'approved'}
+                            >
                               {displayStatus}
                             </StatusBadge>
                           </td>
                           <td className="cell-mono tabular">
-                            {active
-                              ? `${formatCountdown(grant.expires_at, nowMs)} left`
-                              : grant.decided_at
-                                ? formatClockTime(grant.decided_at)
-                                : 'Pending'}
+                            {active ? (
+                              <span className="countdown-pill">
+                                <IconClock size={14} />
+                                {formatCountdown(grant.expires_at, nowMs)}
+                              </span>
+                            ) : grant.decided_at ? (
+                              formatClockTime(grant.decided_at)
+                            ) : (
+                              'Pending'
+                            )}
                           </td>
                           <td>
                             {grant.status === 'requested' ? (
                               <div className="cell-actions">
                                 <button
                                   type="button"
-                                  className="btn btn--accent btn--xs"
+                                  className="btn-text btn-text--amber"
                                   disabled={busyKey === `decide-${grant.id}`}
                                   onClick={() =>
                                     void handleDecidePermission(
@@ -964,7 +1013,7 @@ export function ParticipantDashboard({
                                 </button>
                                 <button
                                   type="button"
-                                  className="btn btn--danger btn--xs"
+                                  className="btn-text btn-text--danger"
                                   disabled={busyKey === `decide-${grant.id}`}
                                   onClick={() =>
                                     void handleDecidePermission(
@@ -973,13 +1022,13 @@ export function ParticipantDashboard({
                                     )
                                   }
                                 >
-                                  Deny
+                                  Decline
                                 </button>
                               </div>
                             ) : active ? (
                               <button
                                 type="button"
-                                className="btn btn--danger btn--xs"
+                                className="btn-text btn-text--danger"
                                 disabled={busyKey === `revoke-${grant.id}`}
                                 onClick={() =>
                                   void handleRevokePermission(grant.id)
@@ -1006,6 +1055,23 @@ export function ParticipantDashboard({
         role="participant"
         permissionState={boundaryPermissionState}
       />
+
+      <div className="mobile-sticky-bar">
+        <button
+          type="button"
+          className="btn btn--primary"
+          onClick={() => {
+            const targetId = selectedSession
+              ? 'help-message-input'
+              : 'participant-join-code'
+            const el = document.getElementById(targetId)
+            el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+            el?.focus()
+          }}
+        >
+          {selectedSession ? 'Ask for help' : 'Enter join code'}
+        </button>
+      </div>
     </div>
   )
 }

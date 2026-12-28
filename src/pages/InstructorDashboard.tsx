@@ -1,4 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import {
+  IconChatBubble,
+  IconClock,
+  IconCopy,
+  IconPlus,
+  ProgressRing,
+} from '../components/Icons'
 import { StatusBadge, type BadgeTone } from '../components/StatusBadge'
 import type {
   AuditLogRow,
@@ -91,19 +98,6 @@ function grantStatusTone(status: PermissionGrantRow['status']): BadgeTone {
     case 'denied':
       return 'danger'
     case 'expired':
-      return 'neutral'
-  }
-}
-
-function progressTone(status: TaskProgressRow['status']): BadgeTone {
-  switch (status) {
-    case 'done':
-      return 'ready'
-    case 'in_progress':
-      return 'info'
-    case 'stuck':
-      return 'warning'
-    default:
       return 'neutral'
   }
 }
@@ -454,35 +448,29 @@ export function InstructorDashboard({
     }
   }
 
+  const createFormVisible = showCreateForm || sessions.length === 0
+
   return (
-    <div className="stack" id="instructor-dashboard">
+    <div className="stack stack--lg" id="instructor-dashboard">
       <div className="console-header">
         <div>
-          <p className="mono-label mono-label--accent">Instructor console</p>
+          <p className="mono-label mono-label--amber">Instructor</p>
           <h1 className="console-header__title">
-            {selectedSession ? selectedSession.title : 'Live Session Control'}
+            {selectedSession ? selectedSession.title : 'Live Sessions'}
           </h1>
           <p className="console-header__desc">
             {selectedSession?.description
               ? selectedSession.description
-              : 'Create a workshop session, publish tasks, monitor participant progress via 4s polling, and request revocable read-only assistance.'}
+              : 'Create a workshop session, share tasks, follow learner progress, and offer timed read-only help.'}
           </p>
         </div>
 
         <div className="console-header__actions">
-          <button
-            type="button"
-            id="instructor-toggle-create-btn"
-            className="btn btn--primary btn--sm"
-            onClick={() => setShowCreateForm((v) => !v)}
-          >
-            {showCreateForm ? 'Close form' : '+ New session'}
-          </button>
           {selectedSession && (
             <button
               type="button"
               id="instructor-refresh-btn"
-              className="btn btn--secondary btn--sm"
+              className="btn-text"
               onClick={() => void poll.refresh()}
               disabled={poll.isLoading || poll.isRefreshing}
             >
@@ -493,7 +481,7 @@ export function InstructorDashboard({
             <button
               type="button"
               id="instructor-end-session-btn"
-              className="btn btn--danger btn--sm"
+              className="btn-text btn-text--danger"
               onClick={() => void handleEndSession()}
               disabled={busyKey === `end-${selectedSession.id}`}
             >
@@ -502,6 +490,26 @@ export function InstructorDashboard({
                 : 'End session'}
             </button>
           )}
+          {createFormVisible && sessions.length > 0 ? (
+            <button
+              type="button"
+              id="instructor-toggle-create-btn"
+              className="btn-text"
+              onClick={() => setShowCreateForm(false)}
+            >
+              Close form
+            </button>
+          ) : !createFormVisible ? (
+            <button
+              type="button"
+              id="instructor-toggle-create-btn"
+              className="btn btn--primary btn--sm desktop-primary-cta"
+              onClick={() => setShowCreateForm(true)}
+            >
+              <IconPlus size={16} />
+              New session
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -517,22 +525,22 @@ export function InstructorDashboard({
         </div>
       )}
 
-      {(showCreateForm || sessions.length === 0) && (
+      {createFormVisible && (
         <section
           className="panel"
           aria-labelledby="instructor-create-session-heading"
         >
           <div className="panel__header">
             <div>
-              <p className="mono-label">RPC · public.create_session</p>
+              <p className="mono-label mono-label--amber">New workshop</p>
               <h2
                 id="instructor-create-session-heading"
                 className="panel__title"
               >
-                Create live workshop session
+                Create a live session
               </h2>
             </div>
-            <StatusBadge tone="neutral">8h expiry · SHA-256 code</StatusBadge>
+            <StatusBadge tone="neutral">8-hour session</StatusBadge>
           </div>
 
           <form
@@ -547,7 +555,7 @@ export function InstructorDashboard({
                   id="new-session-title"
                   type="text"
                   className="input"
-                  placeholder="e.g. PostgreSQL Row-Level Security Workshop"
+                  placeholder="e.g. Intro to Web APIs Workshop"
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
                   maxLength={160}
@@ -583,12 +591,12 @@ export function InstructorDashboard({
               >
                 {isCreatingSession
                   ? 'Creating session…'
-                  : 'Create session & generate join code'}
+                  : 'Create session & join code'}
               </button>
               {sessions.length > 0 && (
                 <button
                   type="button"
-                  className="btn btn--ghost btn--sm"
+                  className="btn-text"
                   onClick={() => setShowCreateForm(false)}
                 >
                   Cancel
@@ -605,28 +613,29 @@ export function InstructorDashboard({
           role="status"
           id="one-time-join-code-banner"
         >
-          <div className="stack" style={{ gap: '4px' }}>
-            <span className="mono-label mono-label--accent">
+          <div className="stack" style={{ gap: '6px' }}>
+            <span className="mono-label mono-label--amber">
               One-time join code · shown once
             </span>
             <div className="join-code-banner__code">{oneTimeJoinCode}</div>
             <p className="join-code-banner__note">
-              PostgreSQL stores only the SHA-256 hash of this code. Share it
-              with participants before closing this tab.
+              Share this code with your learners before closing this tab. For
+              security, the code is never shown again once dismissed.
             </p>
           </div>
           <div className="cell-actions">
             <button
               type="button"
               id="copy-join-code-btn"
-              className="btn btn--accent btn--sm"
+              className="btn-text btn-text--amber"
               onClick={() => void handleCopyJoinCode()}
             >
+              <IconCopy size={16} />
               {copiedCode ? 'Copied code' : 'Copy join code'}
             </button>
             <button
               type="button"
-              className="btn btn--ghost btn--sm"
+              className="btn-text"
               onClick={() => onDismissJoinCode(selectedSession.id)}
             >
               Dismiss
@@ -643,7 +652,7 @@ export function InstructorDashboard({
             </span>
             <button
               type="button"
-              className="btn btn--secondary btn--xs"
+              className="btn-text"
               onClick={() => void poll.refresh()}
             >
               Retry
@@ -656,37 +665,53 @@ export function InstructorDashboard({
         <div className="empty-state">
           <p className="empty-state__title">No instructor session selected</p>
           <p className="empty-state__desc">
-            Create your first live session above to receive a one-time join code
-            and start publishing structured tasks.
+            Create your first live session above to receive a join code and
+            start sharing structured tasks with learners.
           </p>
         </div>
       ) : (
         <>
-          <div className="kpi-strip" aria-label="Session telemetry summary">
+          <div className="kpi-strip" aria-label="Session summary">
             <div className="kpi-cell">
               <span className="kpi-cell__label">Participants</span>
               <span className="kpi-cell__value">{participants.length}</span>
               <span className="kpi-cell__sub tabular">
-                {onlineParticipantsCount} online (45s window)
+                {onlineParticipantsCount} active now
               </span>
             </div>
             <div className="kpi-cell">
               <span className="kpi-cell__label">Tasks</span>
               <span className="kpi-cell__value">{tasks.length}</span>
-              <span className="kpi-cell__sub">Ordered lab exercises</span>
+              <span className="kpi-cell__sub">Workshop checklist</span>
             </div>
             <div className="kpi-cell">
               <span className="kpi-cell__label">Help Queue</span>
-              <span className="kpi-cell__value">{openHelpCount}</span>
+              <span
+                className={
+                  openHelpCount > 0
+                    ? 'kpi-cell__value kpi-cell__value--amber'
+                    : 'kpi-cell__value'
+                }
+              >
+                {openHelpCount}
+              </span>
               <span className="kpi-cell__sub tabular">
                 {claimedHelpCount} claimed · {helpRequests.length} total
               </span>
             </div>
             <div className="kpi-cell">
               <span className="kpi-cell__label">Active Grants</span>
-              <span className="kpi-cell__value">{activeGrants.length}</span>
+              <span
+                className={
+                  activeGrants.length > 0
+                    ? 'kpi-cell__value kpi-cell__value--amber'
+                    : 'kpi-cell__value'
+                }
+              >
+                {activeGrants.length}
+              </span>
               <span className="kpi-cell__sub">
-                read_only · expires {formatShortDateTime(selectedSession.expires_at)}
+                Ends {formatShortDateTime(selectedSession.expires_at)}
               </span>
             </div>
           </div>
@@ -703,7 +728,7 @@ export function InstructorDashboard({
               }
               onClick={() => setActiveTab('overview')}
             >
-              Tasks &amp; Progress
+              Progress
               <span className="tab-count">{participants.length}</span>
             </button>
             <button
@@ -715,8 +740,16 @@ export function InstructorDashboard({
               }
               onClick={() => setActiveTab('help')}
             >
-              Help Queue
-              <span className="tab-count">{openHelpCount}</span>
+              Help
+              <span
+                className={
+                  openHelpCount > 0
+                    ? 'tab-count tab-count--amber'
+                    : 'tab-count'
+                }
+              >
+                {openHelpCount}
+              </span>
             </button>
             <button
               type="button"
@@ -729,7 +762,7 @@ export function InstructorDashboard({
               }
               onClick={() => setActiveTab('permissions')}
             >
-              Permissions &amp; Audit Log
+              Permissions
               <span className="tab-count">{auditLog.length}</span>
             </button>
           </div>
@@ -738,9 +771,8 @@ export function InstructorDashboard({
             <div className="empty-state" role="status">
               <p className="empty-state__title">Loading session state…</p>
               <p className="empty-state__desc">
-                Querying tasks, participant heartbeats, help requests,
-                permission grants, and audit entries from Amplify Gen 3
-                PostgREST.
+                Fetching tasks, participant presence, help requests, and
+                permission history.
               </p>
             </div>
           ) : (
@@ -753,7 +785,7 @@ export function InstructorDashboard({
                   >
                     <div className="panel__header">
                       <div>
-                        <p className="mono-label">Polling sync · 4s</p>
+                        <p className="mono-label">Auto-refresh · 4s</p>
                         <h2
                           id="instructor-progress-heading"
                           className="panel__title"
@@ -762,7 +794,8 @@ export function InstructorDashboard({
                         </h2>
                       </div>
                       <StatusBadge tone="ready" dot>
-                        {onlineParticipantsCount}/{participants.length} active
+                        {onlineParticipantsCount} of {participants.length}{' '}
+                        active
                       </StatusBadge>
                     </div>
 
@@ -772,144 +805,154 @@ export function InstructorDashboard({
                           No participants have joined yet
                         </p>
                         <p className="empty-state__desc">
-                          Share your session join code with participants. As
-                          they join via <code>/app/participant</code>, their
-                          presence heartbeats and task progress will appear here
-                          automatically.
+                          Share your session join code with learners. As they
+                          join, their presence and task progress will appear
+                          here automatically.
                         </p>
                       </div>
                     ) : (
-                      <div className="table-wrap">
-                        <table className="data-table">
-                          <thead>
-                            <tr>
-                              <th>Participant</th>
-                              <th>Presence</th>
-                              <th>Task progress</th>
-                              <th>Read-only grant</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {participants.map((member) => {
-                              const online = isPresenceOnline(
-                                member.last_seen_at,
-                                nowMs,
-                              )
-                              const userProgress =
-                                progressByUser[member.user_id] ?? {}
-                              const doneCount = tasks.filter(
-                                (t) => userProgress[t.id]?.status === 'done',
-                              ).length
-                              const stuckCount = tasks.filter(
-                                (t) => userProgress[t.id]?.status === 'stuck',
-                              ).length
-                              const latestGrant =
-                                latestGrantByParticipant[member.user_id] ?? null
-                              const grantActive =
-                                latestGrant !== null &&
-                                isPermissionGrantCurrentlyActive(
-                                  latestGrant,
-                                  nowMs,
-                                )
+                      <div className="quiet-list" role="list">
+                        {participants.map((member) => {
+                          const online = isPresenceOnline(
+                            member.last_seen_at,
+                            nowMs,
+                          )
+                          const userProgress =
+                            progressByUser[member.user_id] ?? {}
+                          const doneCount = tasks.filter(
+                            (t) => userProgress[t.id]?.status === 'done',
+                          ).length
+                          const stuckCount = tasks.filter(
+                            (t) => userProgress[t.id]?.status === 'stuck',
+                          ).length
+                          const latestGrant =
+                            latestGrantByParticipant[member.user_id] ?? null
+                          const grantActive =
+                            latestGrant !== null &&
+                            isPermissionGrantCurrentlyActive(latestGrant, nowMs)
+                          const shortLabel = shortId(member.user_id, 12)
+                          const monogram = member.user_id
+                            .replace(/[^a-zA-Z0-9]/g, '')
+                            .slice(0, 2)
+                            .toUpperCase()
 
-                              return (
-                                <tr key={member.user_id}>
-                                  <td className="cell-primary cell-mono">
-                                    {shortId(member.user_id, 12)}
-                                  </td>
-                                  <td>
-                                    <StatusBadge
-                                      tone={online ? 'ready' : 'neutral'}
-                                      dot
-                                    >
+                          return (
+                            <div
+                              key={member.user_id}
+                              className="quiet-row"
+                              role="listitem"
+                            >
+                              <div className="quiet-row__main">
+                                <span
+                                  className={
+                                    stuckCount > 0
+                                      ? 'avatar-circle avatar-circle--amber'
+                                      : 'avatar-circle'
+                                  }
+                                  aria-hidden="true"
+                                >
+                                  {monogram || 'P'}
+                                  <span
+                                    className={
+                                      online
+                                        ? 'avatar-circle__dot'
+                                        : 'avatar-circle__dot avatar-circle__dot--idle'
+                                    }
+                                  />
+                                </span>
+
+                                <div className="quiet-row__identity">
+                                  <span className="quiet-row__name">
+                                    Participant {shortLabel}
+                                  </span>
+                                  <span className="quiet-row__sub tabular">
+                                    <span>
+                                      {online ? 'Active' : 'Away'} ·{' '}
                                       {formatRelativeAge(
                                         member.last_seen_at,
                                         nowMs,
                                       )}
-                                    </StatusBadge>
-                                  </td>
-                                  <td>
-                                    <div className="stack" style={{ gap: '6px' }}>
-                                      <span className="cell-mono tabular">
-                                        {doneCount}/{tasks.length} done
-                                        {stuckCount > 0
-                                          ? ` · ${stuckCount} stuck`
-                                          : ''}
-                                      </span>
-                                      {tasks.length > 0 && (
-                                        <div className="cell-actions">
-                                          {tasks.map((task, idx) => {
-                                            const st =
-                                              userProgress[task.id]?.status ??
-                                              'not_started'
-                                            return (
-                                              <StatusBadge
-                                                key={task.id}
-                                                tone={progressTone(st)}
-                                              >
-                                                T{idx + 1}: {st}
-                                              </StatusBadge>
-                                            )
-                                          })}
-                                        </div>
-                                      )}
-                                    </div>
-                                  </td>
-                                  <td>
-                                    <div className="cell-actions">
-                                      {grantActive && latestGrant ? (
-                                        <>
-                                          <button
-                                            type="button"
-                                            className="btn btn--accent btn--xs"
-                                            onClick={() =>
-                                              sessionId &&
-                                              setInspectedGrant({
-                                                sessionId,
-                                                grantId: latestGrant.id,
-                                              })
-                                            }
-                                          >
-                                            Inspect (
-                                            {formatCountdown(
-                                              latestGrant.expires_at,
-                                              nowMs,
-                                            )}
-                                            )
-                                          </button>
-                                        </>
-                                      ) : latestGrant?.status === 'requested' ? (
-                                        <StatusBadge tone="warning">
-                                          Awaiting approval
-                                        </StatusBadge>
-                                      ) : (
-                                        <button
-                                          type="button"
-                                          className="btn btn--secondary btn--xs"
-                                          disabled={
-                                            selectedSession.status !==
-                                              'active' ||
-                                            busyKey ===
-                                              `perm-${member.user_id}`
-                                          }
-                                          onClick={() =>
-                                            void handleRequestPermission(
-                                              member.user_id,
-                                            )
-                                          }
-                                        >
-                                          {busyKey === `perm-${member.user_id}`
-                                            ? 'Requesting…'
-                                            : 'Request read-only'}
-                                        </button>
-                                      )}
-                                    </div>
-                                  </td>
-                                </tr>
-                              )
-                            })}
-                          </tbody>
-                        </table>
+                                    </span>
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="quiet-row__progress">
+                                <div className="ring-wrap">
+                                  <ProgressRing
+                                    completed={doneCount}
+                                    total={tasks.length}
+                                    size={32}
+                                    attention={stuckCount > 0}
+                                  />
+                                  <span className="ring-label">
+                                    {doneCount}/{tasks.length}
+                                  </span>
+                                </div>
+                                {stuckCount > 0 ? (
+                                  <StatusBadge tone="warning">
+                                    {stuckCount} stuck
+                                  </StatusBadge>
+                                ) : tasks.length > 0 &&
+                                  doneCount === tasks.length ? (
+                                  <StatusBadge tone="ready" dot>
+                                    Done
+                                  </StatusBadge>
+                                ) : (
+                                  <StatusBadge tone="neutral">
+                                    In progress
+                                  </StatusBadge>
+                                )}
+                              </div>
+
+                              <div className="quiet-row__actions">
+                                {grantActive && latestGrant ? (
+                                  <button
+                                    type="button"
+                                    className="btn-text btn-text--amber"
+                                    onClick={() =>
+                                      sessionId &&
+                                      setInspectedGrant({
+                                        sessionId,
+                                        grantId: latestGrant.id,
+                                      })
+                                    }
+                                  >
+                                    <IconClock size={15} />
+                                    Inspect (
+                                    {formatCountdown(
+                                      latestGrant.expires_at,
+                                      nowMs,
+                                    )}
+                                    )
+                                  </button>
+                                ) : latestGrant?.status === 'requested' ? (
+                                  <StatusBadge tone="warning">
+                                    Awaiting approval
+                                  </StatusBadge>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="btn-text"
+                                    disabled={
+                                      selectedSession.status !== 'active' ||
+                                      busyKey === `perm-${member.user_id}`
+                                    }
+                                    onClick={() =>
+                                      void handleRequestPermission(
+                                        member.user_id,
+                                      )
+                                    }
+                                  >
+                                    {busyKey === `perm-${member.user_id}`
+                                      ? 'Requesting…'
+                                      : 'Request read-only'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )
+                        })}
                       </div>
                     )}
                   </section>
@@ -920,7 +963,7 @@ export function InstructorDashboard({
                   >
                     <div className="panel__header">
                       <div>
-                        <p className="mono-label">Task distribution</p>
+                        <p className="mono-label">Checklist</p>
                         <h2
                           id="instructor-tasks-heading"
                           className="panel__title"
@@ -936,12 +979,12 @@ export function InstructorDashboard({
                       id="instructor-add-task-form"
                     >
                       <div className="field">
-                        <label htmlFor="new-task-title">New task title</label>
+                        <label htmlFor="new-task-title">Add a task</label>
                         <input
                           id="new-task-title"
                           type="text"
                           className="input"
-                          placeholder="e.g. Enable RLS and test anon denial"
+                          placeholder="e.g. Set up local database and run check"
                           value={taskTitle}
                           onChange={(e) => setTaskTitle(e.target.value)}
                           maxLength={200}
@@ -957,29 +1000,31 @@ export function InstructorDashboard({
                         <textarea
                           id="new-task-instructions"
                           className="textarea"
-                          placeholder="Steps, acceptance checks, or commands for participants"
+                          placeholder="Steps, tips, or checkpoints for learners"
                           value={taskInstructions}
                           onChange={(e) => setTaskInstructions(e.target.value)}
                           maxLength={10000}
                           disabled={isAddingTask}
                         />
                       </div>
-                      <button
-                        type="submit"
-                        id="instructor-add-task-btn"
-                        className="btn btn--primary btn--sm"
-                        disabled={isAddingTask}
-                      >
-                        {isAddingTask ? 'Publishing…' : 'Publish task'}
-                      </button>
+                      <div>
+                        <button
+                          type="submit"
+                          id="instructor-add-task-btn"
+                          className="btn btn--subtle btn--sm"
+                          disabled={isAddingTask}
+                        >
+                          {isAddingTask ? 'Publishing…' : 'Publish task'}
+                        </button>
+                      </div>
                     </form>
 
                     {tasks.length === 0 ? (
                       <div className="empty-state">
                         <p className="empty-state__title">No tasks yet</p>
                         <p className="empty-state__desc">
-                          Publish structured lab steps above. Participants will
-                          see them on their next 4-second poll.
+                          Publish workshop steps above. Learners will see them
+                          appear automatically.
                         </p>
                       </div>
                     ) : (
@@ -989,7 +1034,7 @@ export function InstructorDashboard({
                             <div className="row-item__top">
                               <div>
                                 <span className="mono-label">
-                                  Task {String(idx + 1).padStart(2, '0')}
+                                  Step {String(idx + 1).padStart(2, '0')}
                                 </span>
                                 <div className="row-item__title">
                                   {task.title}
@@ -997,7 +1042,7 @@ export function InstructorDashboard({
                               </div>
                               <button
                                 type="button"
-                                className="btn btn--ghost btn--xs"
+                                className="btn-text btn-text--danger"
                                 disabled={busyKey === `del-task-${task.id}`}
                                 onClick={() => void handleDeleteTask(task.id)}
                               >
@@ -1026,7 +1071,9 @@ export function InstructorDashboard({
                 >
                   <div className="panel__header">
                     <div>
-                      <p className="mono-label">Triage queue · 4s poll</p>
+                      <p className="mono-label mono-label--amber">
+                        Triage queue · 4s sync
+                      </p>
                       <h2
                         id="instructor-help-heading"
                         className="panel__title"
@@ -1045,9 +1092,9 @@ export function InstructorDashboard({
                     <div className="empty-state">
                       <p className="empty-state__title">Help queue is clear</p>
                       <p className="empty-state__desc">
-                        When a participant submits a help request, it will
-                        appear here with options to claim, request read-only
-                        assistance, or mark resolved.
+                        When a learner asks for help, their message appears here
+                        so you can claim it, request read-only access, or mark
+                        it resolved.
                       </p>
                     </div>
                   ) : (
@@ -1060,18 +1107,35 @@ export function InstructorDashboard({
                           isPermissionGrantCurrentlyActive(latestGrant, nowMs)
 
                         return (
-                          <div key={hr.id} className="row-item">
+                          <div
+                            key={hr.id}
+                            className={
+                              hr.status === 'open'
+                                ? 'row-item row-item--attention'
+                                : 'row-item'
+                            }
+                          >
                             <div className="row-item__top">
                               <div className="cell-actions">
-                                <StatusBadge tone={helpStatusTone(hr.status)}>
+                                <span
+                                  className="help-bubble__author"
+                                  style={
+                                    hr.status === 'open'
+                                      ? undefined
+                                      : { color: 'var(--ink-primary)' }
+                                  }
+                                >
+                                  <IconChatBubble size={16} />
+                                  Participant {shortId(hr.participant_id, 12)}
+                                </span>
+                                <StatusBadge
+                                  tone={helpStatusTone(hr.status)}
+                                  dot={hr.status === 'resolved'}
+                                >
                                   {hr.status}
                                 </StatusBadge>
-                                <span className="cell-primary cell-mono">
-                                  {shortId(hr.participant_id, 12)}
-                                </span>
                                 {hr.task_id && (
                                   <StatusBadge tone="neutral">
-                                    Task:{' '}
                                     {taskTitleById[hr.task_id] ??
                                       shortId(hr.task_id)}
                                   </StatusBadge>
@@ -1088,7 +1152,7 @@ export function InstructorDashboard({
                               {hr.status === 'open' && (
                                 <button
                                   type="button"
-                                  className="btn btn--secondary btn--xs"
+                                  className="btn-text btn-text--amber"
                                   disabled={busyKey === `claim-${hr.id}`}
                                   onClick={() => void handleClaimHelp(hr.id)}
                                 >
@@ -1101,20 +1165,20 @@ export function InstructorDashboard({
                               {hr.status !== 'resolved' && (
                                 <button
                                   type="button"
-                                  className="btn btn--primary btn--xs"
+                                  className="btn-text"
                                   disabled={busyKey === `resolve-${hr.id}`}
                                   onClick={() => void handleResolveHelp(hr.id)}
                                 >
                                   {busyKey === `resolve-${hr.id}`
                                     ? 'Resolving…'
-                                    : 'Resolve'}
+                                    : 'Mark resolved'}
                                 </button>
                               )}
 
                               {grantActive && latestGrant ? (
                                 <button
                                   type="button"
-                                  className="btn btn--accent btn--xs"
+                                  className="btn-text btn-text--amber"
                                   onClick={() =>
                                     sessionId &&
                                     setInspectedGrant({
@@ -1123,6 +1187,7 @@ export function InstructorDashboard({
                                     })
                                   }
                                 >
+                                  <IconClock size={15} />
                                   Open read-only view (
                                   {formatCountdown(
                                     latestGrant.expires_at,
@@ -1138,7 +1203,7 @@ export function InstructorDashboard({
                                 hr.status !== 'resolved' && (
                                   <button
                                     type="button"
-                                    className="btn btn--ghost btn--xs"
+                                    className="btn-text"
                                     disabled={
                                       selectedSession.status !== 'active' ||
                                       busyKey === `perm-${hr.participant_id}`
@@ -1186,9 +1251,9 @@ export function InstructorDashboard({
                           No permission requests yet
                         </p>
                         <p className="empty-state__desc">
-                          Request <code>read_only</code> access from any
-                          participant in the Progress table or Help Queue. Only
-                          the target participant can approve or revoke it.
+                          Request read-only access from any learner in the
+                          Progress list or Help queue. Only the learner can
+                          approve or revoke it.
                         </p>
                       </div>
                     ) : (
@@ -1198,7 +1263,7 @@ export function InstructorDashboard({
                             <tr>
                               <th>Participant</th>
                               <th>Status</th>
-                              <th>Expiry</th>
+                              <th>Countdown</th>
                               <th>Action</th>
                             </tr>
                           </thead>
@@ -1215,28 +1280,37 @@ export function InstructorDashboard({
 
                               return (
                                 <tr key={grant.id}>
-                                  <td className="cell-primary cell-mono">
+                                  <td className="cell-primary">
                                     {shortId(grant.participant_id, 10)}
                                   </td>
                                   <td>
                                     <StatusBadge
                                       tone={grantStatusTone(displayStatus)}
+                                      dot={displayStatus === 'approved'}
                                     >
                                       {displayStatus}
                                     </StatusBadge>
                                   </td>
                                   <td className="cell-mono tabular">
-                                    {active
-                                      ? `${formatCountdown(grant.expires_at, nowMs)} left`
-                                      : grant.decided_at
-                                        ? formatClockTime(grant.decided_at)
-                                        : formatClockTime(grant.requested_at)}
+                                    {active ? (
+                                      <span className="countdown-pill">
+                                        <IconClock size={14} />
+                                        {formatCountdown(
+                                          grant.expires_at,
+                                          nowMs,
+                                        )}
+                                      </span>
+                                    ) : grant.decided_at ? (
+                                      formatClockTime(grant.decided_at)
+                                    ) : (
+                                      formatClockTime(grant.requested_at)
+                                    )}
                                   </td>
                                   <td>
                                     {active ? (
                                       <button
                                         type="button"
-                                        className="btn btn--accent btn--xs"
+                                        className="btn-text btn-text--amber"
                                         onClick={() =>
                                           sessionId &&
                                           setInspectedGrant({
@@ -1245,7 +1319,7 @@ export function InstructorDashboard({
                                           })
                                         }
                                       >
-                                        Read-only view
+                                        Open view
                                       </button>
                                     ) : (
                                       <span className="row-item__meta">
@@ -1268,7 +1342,7 @@ export function InstructorDashboard({
                   >
                     <div className="panel__header">
                       <div>
-                        <p className="mono-label">Append-only · RLS enforced</p>
+                        <p className="mono-label">Immutable history</p>
                         <h2
                           id="instructor-audit-heading"
                           className="panel__title"
@@ -1281,12 +1355,11 @@ export function InstructorDashboard({
                     {auditLog.length === 0 ? (
                       <div className="empty-state">
                         <p className="empty-state__title">
-                          No audit entries loaded
+                          No audit entries yet
                         </p>
                         <p className="empty-state__desc">
-                          Session creation, participant joins, help requests,
-                          and every permission transition append an immutable
-                          row here.
+                          Session creation, joins, help requests, and every
+                          permission decision appear here automatically.
                         </p>
                       </div>
                     ) : (
@@ -1338,6 +1411,22 @@ export function InstructorDashboard({
         nowMs={nowMs}
         onCloseSnapshot={() => setInspectedGrant(null)}
       />
+
+      {!createFormVisible && (
+        <div className="mobile-sticky-bar">
+          <button
+            type="button"
+            className="btn btn--primary"
+            onClick={() => {
+              setShowCreateForm(true)
+              window.scrollTo({ top: 0, behavior: 'smooth' })
+            }}
+          >
+            <IconPlus size={17} />
+            New session
+          </button>
+        </div>
+      )}
     </div>
   )
 }

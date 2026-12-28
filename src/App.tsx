@@ -34,7 +34,7 @@ function AppRoutes() {
     } else if (pathname.startsWith('/app')) {
       document.title = 'Instructor Dashboard · BridgeLab'
     } else {
-      document.title = 'BridgeLab — Bridging the gap between learning and doing.'
+      document.title = 'BridgeLab — Learn by doing, together.'
     }
   }, [pathname])
 
