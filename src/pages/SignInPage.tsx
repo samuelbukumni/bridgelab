@@ -28,11 +28,11 @@ export function SignInPage() {
 
     const trimmedEmail = email.trim()
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setErrorMessage('Please enter a valid email address.')
+      setErrorMessage('Enter a valid email address.')
       return
     }
     if (!password) {
-      setErrorMessage('Please enter your password.')
+      setErrorMessage('Enter your password.')
       return
     }
 
@@ -57,104 +57,144 @@ export function SignInPage() {
     <div className="page-shell">
       <Navbar />
 
-      <main className="auth-main">
-        <div className="auth-card">
-          <div className="auth-card__header">
-            <div className="auth-card__title-row">
-              <p className="eyebrow">BridgeLab Account</p>
-              <StatusBadge tone={authConfig.isConfigured ? 'ready' : 'unconnected'}>
-                {authConfig.isConfigured
-                  ? 'Amplify Gen 3 Auth'
-                  : 'Backend not yet connected'}
-              </StatusBadge>
-            </div>
-            <h1>Sign in to BridgeLab</h1>
-            <p className="auth-card__subtitle">
-              Continue to the protected <code>/app</code> workspace shell using
-              your email and password.
+      <main className="auth-split">
+        <aside className="auth-aside" aria-label="BridgeLab authentication overview">
+          <div className="auth-aside__content">
+            <p className="mono-label mono-label--accent">
+              BridgeLab · AWS Amplify Gen 3
+            </p>
+            <h2 className="auth-aside__title">
+              Bridging the gap between learning and doing.
+            </h2>
+            <p className="auth-aside__copy">
+              Sign in with your BridgeLab account to host live sessions as an
+              instructor or join a workshop with an instructor&apos;s join code.
+              Your Better Auth session JWT scopes every PostgreSQL query via
+              Row-Level Security.
             </p>
           </div>
 
-          {authRequiredNotice && (
-            <div className="callout callout--info" role="status">
-              <strong>Sign in required.</strong> The <code>{nextPath}</code>{' '}
-              route is protected and requires an active Amplify Gen 3 session.
+          <div className="auth-aside__specs">
+            <div className="auth-aside__spec">
+              <span>AUTH PROVIDER</span>
+              <span>Amplify Gen 3 Better Auth</span>
             </div>
-          )}
-
-          {authConfig.configWarning && (
-            <div className="callout callout--warning" role="status">
-              <strong>Auth backend not connected yet:</strong>{' '}
-              {authConfig.configWarning}
+            <div className="auth-aside__spec">
+              <span>SESSION ROLES</span>
+              <span>Per-session (instructor or participant)</span>
             </div>
-          )}
-
-          {errorMessage && (
-            <div className="callout callout--error" role="alert">
-              {errorMessage}
+            <div className="auth-aside__spec">
+              <span>CONSENT MODEL</span>
+              <span>Explicit 15m read-only, revocable anytime</span>
             </div>
-          )}
+          </div>
+        </aside>
 
-          <form
-            className="auth-form"
-            onSubmit={handleSubmit}
-            noValidate
-            id="sign-in-form"
-          >
-            <div className="field">
-              <label htmlFor="sign-in-email">Email address</label>
-              <input
-                id="sign-in-email"
-                name="email"
-                type="email"
-                autoComplete="email"
-                placeholder="you@example.com"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                required
-                disabled={isSubmitting}
-              />
+        <section className="auth-form-pane" aria-labelledby="sign-in-heading">
+          <div className="auth-card">
+            <div className="auth-card__header">
+              <div className="auth-card__title-row">
+                <p className="mono-label">Authentication</p>
+                <StatusBadge
+                  tone={authConfig.isConfigured ? 'ready' : 'unconnected'}
+                  dot
+                >
+                  {authConfig.isConfigured
+                    ? 'Auth connected'
+                    : 'Backend not connected'}
+                </StatusBadge>
+              </div>
+              <h1 id="sign-in-heading">Sign in to BridgeLab</h1>
+              <p className="auth-card__subtitle">
+                Enter your email and password to continue to{' '}
+                <code>{nextPath}</code>.
+              </p>
             </div>
 
-            <div className="field">
-              <label htmlFor="sign-in-password">Password</label>
-              <input
-                id="sign-in-password"
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                placeholder="Enter your password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                required
-                disabled={isSubmitting}
-              />
-            </div>
+            {authRequiredNotice && (
+              <div className="callout callout--info" role="status">
+                <strong>Authentication required.</strong>{' '}
+                <code>{nextPath}</code> requires an active Amplify Gen 3
+                session.
+              </div>
+            )}
 
-            <button
-              type="submit"
-              id="sign-in-submit"
-              className="btn btn--primary btn--full"
-              disabled={isSubmitting}
+            {authConfig.configWarning && (
+              <div className="callout callout--warning" role="status">
+                <strong>Backend not configured in this environment:</strong>{' '}
+                {authConfig.configWarning}
+              </div>
+            )}
+
+            {errorMessage && (
+              <div className="callout callout--error" role="alert">
+                {errorMessage}
+              </div>
+            )}
+
+            <form
+              className="auth-form"
+              onSubmit={handleSubmit}
+              noValidate
+              id="sign-in-form"
             >
-              {isSubmitting ? 'Signing in…' : 'Sign in'}
-            </button>
-          </form>
+              <div className="field">
+                <label htmlFor="sign-in-email">Email address</label>
+                <input
+                  id="sign-in-email"
+                  name="email"
+                  type="email"
+                  className="input"
+                  autoComplete="email"
+                  placeholder="you@domain.dev"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  required
+                  disabled={isSubmitting}
+                />
+              </div>
 
-          <p className="auth-card__footer">
-            Need a BridgeLab account?{' '}
-            <Link
-              to={
-                nextPath !== '/app'
-                  ? `/sign-up?next=${encodeURIComponent(nextPath)}`
-                  : '/sign-up'
-              }
-              id="switch-to-sign-up"
-            >
-              Create one
-            </Link>
-          </p>
-        </div>
+              <div className="field">
+                <label htmlFor="sign-in-password">Password</label>
+                <input
+                  id="sign-in-password"
+                  name="password"
+                  type="password"
+                  className="input"
+                  autoComplete="current-password"
+                  placeholder="Enter your password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  required
+                  disabled={isSubmitting}
+                />
+              </div>
+
+              <button
+                type="submit"
+                id="sign-in-submit"
+                className="btn btn--primary btn--lg btn--full"
+                disabled={isSubmitting}
+              >
+                {isSubmitting ? 'Signing in…' : 'Sign in'}
+              </button>
+            </form>
+
+            <div className="auth-card__footer">
+              <span>New to BridgeLab?</span>
+              <Link
+                to={
+                  nextPath !== '/app'
+                    ? `/sign-up?next=${encodeURIComponent(nextPath)}`
+                    : '/sign-up'
+                }
+                id="switch-to-sign-up"
+              >
+                Create an account
+              </Link>
+            </div>
+          </div>
+        </section>
       </main>
     </div>
   )

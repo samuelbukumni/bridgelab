@@ -33,11 +33,11 @@ export function SignUpPage() {
     const trimmedEmail = email.trim()
 
     if (!trimmedName) {
-      setErrorMessage('Please enter your display name.')
+      setErrorMessage('Enter your display name.')
       return
     }
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setErrorMessage('Please enter a valid email address.')
+      setErrorMessage('Enter a valid email address.')
       return
     }
     if (password.length < 8) {
@@ -78,136 +78,180 @@ export function SignUpPage() {
     <div className="page-shell">
       <Navbar />
 
-      <main className="auth-main">
-        <div className="auth-card">
-          <div className="auth-card__header">
-            <div className="auth-card__title-row">
-              <p className="eyebrow">BridgeLab Account</p>
-              <StatusBadge tone={authConfig.isConfigured ? 'ready' : 'unconnected'}>
-                {authConfig.isConfigured
-                  ? 'Amplify Gen 3 Auth'
-                  : 'Backend not yet connected'}
-              </StatusBadge>
-            </div>
-            <h1>Create your account</h1>
-            <p className="auth-card__subtitle">
-              Register with email and password via Amplify Gen 3 managed auth.
-              Session roles (instructor or participant) will be chosen per
-              session once the database backend is connected.
+      <main className="auth-split">
+        <aside className="auth-aside" aria-label="BridgeLab account details">
+          <div className="auth-aside__content">
+            <p className="mono-label mono-label--accent">
+              One account · Either role per session
+            </p>
+            <h2 className="auth-aside__title">
+              Run workshops or join live technical labs.
+            </h2>
+            <p className="auth-aside__copy">
+              Your account is not locked to a single role. Create a session to
+              act as the instructor, or enter a join code to participate.
+              PostgreSQL enforces membership and permissions per session.
             </p>
           </div>
 
-          {authConfig.configWarning && (
-            <div className="callout callout--warning" role="status">
-              <strong>Auth backend not connected yet:</strong>{' '}
-              {authConfig.configWarning}
+          <div className="auth-aside__specs">
+            <div className="auth-aside__spec">
+              <span>INSTRUCTOR FLOW</span>
+              <span>Create session · add tasks · triage help</span>
             </div>
-          )}
-
-          {errorMessage && (
-            <div className="callout callout--error" role="alert">
-              {errorMessage}
+            <div className="auth-aside__spec">
+              <span>PARTICIPANT FLOW</span>
+              <span>Join by code · update tasks · control access</span>
             </div>
-          )}
-
-          {successMessage && (
-            <div className="callout callout--success" role="status">
-              {successMessage}
+            <div className="auth-aside__spec">
+              <span>DATA ISOLATION</span>
+              <span>PostgreSQL 17 Row-Level Security</span>
             </div>
-          )}
+          </div>
+        </aside>
 
-          <form
-            className="auth-form"
-            onSubmit={handleSubmit}
-            noValidate
-            id="sign-up-form"
-          >
-            <div className="field">
-              <label htmlFor="sign-up-name">Full name</label>
-              <input
-                id="sign-up-name"
-                name="name"
-                type="text"
-                autoComplete="name"
-                placeholder="Ada Lovelace"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-                disabled={isSubmitting}
-              />
+        <section className="auth-form-pane" aria-labelledby="sign-up-heading">
+          <div className="auth-card">
+            <div className="auth-card__header">
+              <div className="auth-card__title-row">
+                <p className="mono-label">Registration</p>
+                <StatusBadge
+                  tone={authConfig.isConfigured ? 'ready' : 'unconnected'}
+                  dot
+                >
+                  {authConfig.isConfigured
+                    ? 'Auth connected'
+                    : 'Backend not connected'}
+                </StatusBadge>
+              </div>
+              <h1 id="sign-up-heading">Create your account</h1>
+              <p className="auth-card__subtitle">
+                Register with email and password via AWS Amplify Gen 3 managed
+                auth.
+              </p>
             </div>
 
-            <div className="field">
-              <label htmlFor="sign-up-email">Email address</label>
-              <input
-                id="sign-up-email"
-                name="email"
-                type="email"
-                autoComplete="email"
-                placeholder="ada@example.com"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                required
-                disabled={isSubmitting}
-              />
-            </div>
+            {authConfig.configWarning && (
+              <div className="callout callout--warning" role="status">
+                <strong>Backend not configured in this environment:</strong>{' '}
+                {authConfig.configWarning}
+              </div>
+            )}
 
-            <div className="field">
-              <label htmlFor="sign-up-password">Password</label>
-              <input
-                id="sign-up-password"
-                name="password"
-                type="password"
-                autoComplete="new-password"
-                placeholder="At least 8 characters"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                required
-                minLength={8}
-                disabled={isSubmitting}
-              />
-            </div>
+            {errorMessage && (
+              <div className="callout callout--error" role="alert">
+                {errorMessage}
+              </div>
+            )}
 
-            <div className="field">
-              <label htmlFor="sign-up-confirm-password">Confirm password</label>
-              <input
-                id="sign-up-confirm-password"
-                name="confirmPassword"
-                type="password"
-                autoComplete="new-password"
-                placeholder="Re-enter your password"
-                value={confirmPassword}
-                onChange={(event) => setConfirmPassword(event.target.value)}
-                required
-                minLength={8}
-                disabled={isSubmitting}
-              />
-            </div>
+            {successMessage && (
+              <div className="callout callout--success" role="status">
+                {successMessage}
+              </div>
+            )}
 
-            <button
-              type="submit"
-              id="sign-up-submit"
-              className="btn btn--primary btn--full"
-              disabled={isSubmitting}
+            <form
+              className="auth-form"
+              onSubmit={handleSubmit}
+              noValidate
+              id="sign-up-form"
             >
-              {isSubmitting ? 'Creating account…' : 'Create account'}
-            </button>
-          </form>
+              <div className="field">
+                <label htmlFor="sign-up-name">Display name</label>
+                <input
+                  id="sign-up-name"
+                  name="name"
+                  type="text"
+                  className="input"
+                  autoComplete="name"
+                  placeholder="Ada Lovelace"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  required
+                  disabled={isSubmitting}
+                />
+              </div>
 
-          <p className="auth-card__footer">
-            Already have an account?{' '}
-            <Link
-              to={
-                nextPath !== '/app'
-                  ? `/sign-in?next=${encodeURIComponent(nextPath)}`
-                  : '/sign-in'
-              }
-              id="switch-to-sign-in"
-            >
-              Sign in
-            </Link>
-          </p>
-        </div>
+              <div className="field">
+                <label htmlFor="sign-up-email">Email address</label>
+                <input
+                  id="sign-up-email"
+                  name="email"
+                  type="email"
+                  className="input"
+                  autoComplete="email"
+                  placeholder="ada@domain.dev"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  required
+                  disabled={isSubmitting}
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="sign-up-password">
+                  <span>Password</span>
+                  <span className="field__hint">min 8 chars</span>
+                </label>
+                <input
+                  id="sign-up-password"
+                  name="password"
+                  type="password"
+                  className="input"
+                  autoComplete="new-password"
+                  placeholder="At least 8 characters"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  required
+                  minLength={8}
+                  disabled={isSubmitting}
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="sign-up-confirm-password">
+                  Confirm password
+                </label>
+                <input
+                  id="sign-up-confirm-password"
+                  name="confirmPassword"
+                  type="password"
+                  className="input"
+                  autoComplete="new-password"
+                  placeholder="Re-enter your password"
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  required
+                  minLength={8}
+                  disabled={isSubmitting}
+                />
+              </div>
+
+              <button
+                type="submit"
+                id="sign-up-submit"
+                className="btn btn--primary btn--lg btn--full"
+                disabled={isSubmitting}
+              >
+                {isSubmitting ? 'Creating account…' : 'Create account'}
+              </button>
+            </form>
+
+            <div className="auth-card__footer">
+              <span>Already have an account?</span>
+              <Link
+                to={
+                  nextPath !== '/app'
+                    ? `/sign-in?next=${encodeURIComponent(nextPath)}`
+                    : '/sign-in'
+                }
+                id="switch-to-sign-in"
+              >
+                Sign in
+              </Link>
+            </div>
+          </div>
+        </section>
       </main>
     </div>
   )

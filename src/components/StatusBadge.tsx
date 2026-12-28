@@ -1,12 +1,28 @@
 import type { ReactNode } from 'react'
 
-export type BadgeTone = 'unconnected' | 'ready' | 'neutral' | 'warning'
+export type BadgeTone =
+  | 'unconnected'
+  | 'ready'
+  | 'neutral'
+  | 'warning'
+  | 'info'
+  | 'danger'
 
 interface StatusBadgeProps {
   tone?: BadgeTone
+  dot?: boolean
   children: ReactNode
 }
 
-export function StatusBadge({ tone = 'neutral', children }: StatusBadgeProps) {
-  return <span className={`badge badge--${tone}`}>{children}</span>
+export function StatusBadge({
+  tone = 'neutral',
+  dot = false,
+  children,
+}: StatusBadgeProps) {
+  return (
+    <span className={`badge badge--${tone}`}>
+      {dot && <span className="badge__dot" aria-hidden="true" />}
+      {children}
+    </span>
+  )
 }
