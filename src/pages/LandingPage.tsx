@@ -60,7 +60,7 @@ export function LandingPage() {
                       </>
                     )}
                     <Link
-                      to="/app/instructor"
+                      to="/app"
                       id="hero-protected-app"
                       className="btn btn--ghost btn--lg"
                     >

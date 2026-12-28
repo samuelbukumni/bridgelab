@@ -8,6 +8,46 @@ export function shortId(id: string, length = 8): string {
   return id.length <= length ? id : `${id.slice(0, length)}…`
 }
 
+export function emailPrefix(email: string | null | undefined): string {
+  if (!email) return ''
+  const trimmed = email.trim()
+  const atIndex = trimmed.indexOf('@')
+  if (atIndex > 0) {
+    return trimmed.slice(0, atIndex).trim()
+  }
+  return trimmed
+}
+
+export function resolveUserDisplayName(user: {
+  id?: string | null
+  name?: string | null
+  email?: string | null
+}): string {
+  const fromName = user.name?.trim()
+  if (fromName) return fromName
+
+  const fromEmail = emailPrefix(user.email)
+  if (fromEmail) return fromEmail
+
+  if (user.id) return shortId(user.id, 10)
+  return 'BridgeLab User'
+}
+
+export function formatUserLabel(
+  userId: string,
+  profilesById: Readonly<Record<string, { display_name: string }>>,
+  fallbackEmail?: string | null,
+  shortLength = 10,
+): string {
+  const profileName = profilesById[userId]?.display_name?.trim()
+  if (profileName) return profileName
+
+  const prefix = emailPrefix(fallbackEmail)
+  if (prefix) return prefix
+
+  return shortId(userId, shortLength)
+}
+
 export function formatRelativeAge(isoDate: string | null | undefined, nowMs: number): string {
   if (!isoDate) return 'never'
   const ts = Date.parse(isoDate)

@@ -2,8 +2,10 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Navbar } from '../components/Navbar'
 import { StatusBadge } from '../components/StatusBadge'
 import { authConfig, signUpWithEmail, useAuthSession } from '../lib/auth'
+import { emailPrefix } from '../lib/format'
 import { Link } from '../lib/router'
 import { sanitizeNextPath, useRouter } from '../lib/router-context'
+import { upsertOwnProfile } from '../lib/sessions'
 
 export function SignUpPage() {
   const { data, isPending } = useAuthSession()
@@ -55,18 +57,25 @@ export function SignUpPage() {
       email: trimmedEmail,
       password,
     })
-    setIsSubmitting(false)
 
     if (!result.ok) {
-      setErrorMessage(result.error ?? 'Account creation failed.')
+      setIsSubmitting(false)
+      setErrorMessage(result.error ?? 'Account creation failed. Please try again.')
       return
     }
 
     if (result.signedIn) {
+      const profileName =
+        result.user?.name?.trim() || trimmedName || emailPrefix(trimmedEmail)
+      if (profileName) {
+        await upsertOwnProfile(profileName, result.user?.id)
+      }
+      setIsSubmitting(false)
       navigate(nextPath, { replace: true })
       return
     }
 
+    setIsSubmitting(false)
     if (result.requiresVerification) {
       setSuccessMessage(
         'Account created. Check your email for a verification link, then sign in.',
