@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { BrandLogoMark } from '../components/Icons'
 import { StatusBadge } from '../components/StatusBadge'
 import {
   isAuthRetryableFetchError,
@@ -264,11 +265,11 @@ export function ProtectedAppShell() {
       <div className="page-shell">
         <main className="gate-main">
           <div className="gate-card" role="status" aria-live="polite">
-            <p className="mono-label mono-label--accent">BridgeLab</p>
-            <h1>Verifying your session…</h1>
+            <p className="mono-label mono-label--amber">BridgeLab</p>
+            <h1>Checking your session…</h1>
             <p className="gate-card__text">
-              Checking your AWS Amplify Gen 3 Better Auth session before loading{' '}
-              <code>/app</code>.
+              Just a moment while we verify your account and load your
+              workshops.
             </p>
           </div>
         </main>
@@ -281,11 +282,11 @@ export function ProtectedAppShell() {
       <div className="page-shell">
         <main className="gate-main">
           <div className="gate-card" role="alert">
-            <p className="mono-label">Connection error</p>
-            <h1>Unable to verify session</h1>
+            <p className="mono-label mono-label--amber">Connection issue</p>
+            <h1>We could not verify your session</h1>
             <p className="gate-card__text">
-              The Amplify Gen 3 auth backend could not be reached. Retry the
-              session check or return to sign in.
+              The authentication service did not respond in time. Try again or
+              return to sign in.
             </p>
             <div className="gate-card__actions">
               <button
@@ -294,12 +295,12 @@ export function ProtectedAppShell() {
                 className="btn btn--primary btn--sm"
                 onClick={() => void refetch()}
               >
-                Retry session check
+                Try again
               </button>
               <Link
                 to="/sign-in"
                 id="gate-sign-in-link"
-                className="btn btn--secondary btn--sm"
+                className="btn-text"
               >
                 Go to sign in
               </Link>
@@ -315,10 +316,10 @@ export function ProtectedAppShell() {
       <div className="page-shell">
         <main className="gate-main">
           <div className="gate-card" role="status">
-            <p className="mono-label">BridgeLab</p>
+            <p className="mono-label mono-label--amber">BridgeLab</p>
             <h1>Redirecting to sign in…</h1>
             <p className="gate-card__text">
-              <code>/app</code> requires an active session.
+              Sign in to access your instructor and participant workshops.
             </p>
             <div className="gate-card__actions">
               <Link
@@ -339,7 +340,7 @@ export function ProtectedAppShell() {
       <div className="page-shell">
         <main className="gate-main">
           <div className="gate-card" role="status" aria-live="polite">
-            <p className="mono-label mono-label--accent">BridgeLab</p>
+            <p className="mono-label mono-label--amber">BridgeLab</p>
             <h1>Loading your workspace…</h1>
             <p className="gate-card__text">
               Opening the perspective matching your most recent session
@@ -370,9 +371,7 @@ export function ProtectedAppShell() {
           <aside className="app-sidebar" aria-label="Workshop navigation">
             <div className="app-sidebar__head">
               <Link to="/" className="brand" id="app-brand-link">
-                <span className="brand__mark" aria-hidden="true">
-                  BL
-                </span>
+                <BrandLogoMark size={26} />
                 <span>BridgeLab</span>
               </Link>
               <StatusBadge
@@ -386,16 +385,19 @@ export function ProtectedAppShell() {
                 dot
               >
                 {!dataApiConfig.isConfigured || sessionsPoll.notConnected
-                  ? 'unconnected'
+                  ? 'Not connected'
                   : sessionsPoll.error
-                    ? 'error'
-                    : '4s poll'}
+                    ? 'Sync error'
+                    : 'Live'}
               </StatusBadge>
             </div>
 
             <div className="app-sidebar__section">
               <span className="mono-label">Perspective</span>
-              <nav className="role-switcher" aria-label="Dashboard perspective">
+              <nav
+                className="segmented-control"
+                aria-label="Dashboard perspective"
+              >
                 <Link
                   to="/app/instructor"
                   id="switch-role-instructor"
@@ -404,8 +406,8 @@ export function ProtectedAppShell() {
                   }
                   className={
                     activeRole === 'instructor'
-                      ? 'role-switcher__tab role-switcher__tab--active'
-                      : 'role-switcher__tab'
+                      ? 'segmented-control__item segmented-control__item--active'
+                      : 'segmented-control__item'
                   }
                 >
                   Instructor
@@ -418,8 +420,8 @@ export function ProtectedAppShell() {
                   }
                   className={
                     activeRole === 'participant'
-                      ? 'role-switcher__tab role-switcher__tab--active'
-                      : 'role-switcher__tab'
+                      ? 'segmented-control__item segmented-control__item--active'
+                      : 'segmented-control__item'
                   }
                 >
                   Participant
@@ -428,15 +430,15 @@ export function ProtectedAppShell() {
             </div>
 
             <div className="app-sidebar__section app-sidebar__section--grow">
-              <div className="preview-pane__head">
+              <div className="preview-col__head">
                 <span className="mono-label">
                   {activeRole === 'instructor'
-                    ? `Hosted sessions (${sidebarSessions.length})`
-                    : `Joined sessions (${sidebarSessions.length})`}
+                    ? `Hosted (${sidebarSessions.length})`
+                    : `Joined (${sidebarSessions.length})`}
                 </span>
                 <button
                   type="button"
-                  className="btn btn--ghost btn--xs"
+                  className="btn-text"
                   onClick={() => void sessionsPoll.refresh()}
                   disabled={sessionsPoll.isLoading || sessionsPoll.isRefreshing}
                 >
@@ -449,7 +451,7 @@ export function ProtectedAppShell() {
               ) : sidebarSessions.length === 0 ? (
                 <p className="row-item__meta">
                   {activeRole === 'instructor'
-                    ? 'No hosted sessions yet. Create one in the console.'
+                    ? 'No hosted sessions yet. Create one to get started.'
                     : 'No joined sessions yet. Enter a join code to attach.'}
                 </p>
               ) : (
@@ -488,7 +490,7 @@ export function ProtectedAppShell() {
                           />
                         </span>
                         <span className="sidebar-session-btn__meta">
-                          {session.status} · exp{' '}
+                          {session.status} · ends{' '}
                           {formatShortDateTime(session.expires_at)}
                         </span>
                       </button>
@@ -499,13 +501,13 @@ export function ProtectedAppShell() {
             </div>
 
             <div className="app-sidebar__foot">
-              <span className="mono-label">Data API</span>
+              <span className="mono-label">Sync status</span>
               <span className="row-item__meta tabular">
                 {dataApiConfig.isConfigured
                   ? sessionsPoll.lastSyncedAt
-                    ? `Last sync ${formatClockTime(new Date(sessionsPoll.lastSyncedAt).toISOString())}`
-                    : 'Polling /rest every 4s'
-                  : 'VITE_AMPLIFY_BACKEND_URL unset'}
+                    ? `Updated ${formatClockTime(new Date(sessionsPoll.lastSyncedAt).toISOString())}`
+                    : 'Auto-refreshing every 4s'
+                  : 'Backend not yet connected'}
               </span>
             </div>
           </aside>
@@ -515,7 +517,7 @@ export function ProtectedAppShell() {
               <div className="app-topbar__left">
                 <div className="app-breadcrumb">
                   <span className="mono-label">
-                    {activeRole === 'instructor' ? 'instructor' : 'participant'}
+                    {activeRole === 'instructor' ? 'Instructor' : 'Participant'}
                   </span>
                   <span aria-hidden="true">/</span>
                   <strong>
@@ -527,6 +529,7 @@ export function ProtectedAppShell() {
                     tone={
                       activeSession.status === 'active' ? 'ready' : 'neutral'
                     }
+                    dot={activeSession.status === 'active'}
                   >
                     {activeSession.status}
                   </StatusBadge>
@@ -549,7 +552,7 @@ export function ProtectedAppShell() {
                 <button
                   type="button"
                   id="app-sign-out"
-                  className="btn btn--ghost btn--sm"
+                  className="btn-text"
                   onClick={handleSignOut}
                   disabled={isSigningOut}
                 >
@@ -561,7 +564,7 @@ export function ProtectedAppShell() {
             <main className="app-content">
               {dataApiConfig.configWarning && (
                 <div className="callout callout--warning" role="status">
-                  <strong>Amplify Gen 3 Data API not connected:</strong>{' '}
+                  <strong>Not yet connected:</strong>{' '}
                   {dataApiConfig.configWarning}
                 </div>
               )}
@@ -574,7 +577,7 @@ export function ProtectedAppShell() {
                     </span>
                     <button
                       type="button"
-                      className="btn btn--secondary btn--xs"
+                      className="btn-text"
                       onClick={() => void sessionsPoll.refresh()}
                     >
                       Retry
