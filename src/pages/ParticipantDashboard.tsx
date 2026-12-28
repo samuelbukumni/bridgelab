@@ -739,7 +739,7 @@ export function ParticipantDashboard({
                             id={`task-note-${task.id}`}
                             type="text"
                             className="input"
-                            placeholder="Optional note or error message (shared only if you approve read-only access)"
+                            placeholder="Optional note or error message (visible to your session instructor)"
                             value={currentNote}
                             onChange={(e) =>
                               setNoteDrafts((prev) => ({

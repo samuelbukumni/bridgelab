@@ -102,6 +102,32 @@ function grantStatusTone(status: PermissionGrantRow['status']): BadgeTone {
   }
 }
 
+function taskProgressTone(status: TaskProgressRow['status']): BadgeTone {
+  switch (status) {
+    case 'done':
+      return 'ready'
+    case 'in_progress':
+      return 'info'
+    case 'stuck':
+      return 'warning'
+    default:
+      return 'neutral'
+  }
+}
+
+function taskProgressLabel(status: TaskProgressRow['status']): string {
+  switch (status) {
+    case 'done':
+      return 'Done'
+    case 'in_progress':
+      return 'In progress'
+    case 'stuck':
+      return 'Stuck'
+    default:
+      return 'Not started'
+  }
+}
+
 export function InstructorDashboard({
   currentUserId,
   sessions,
@@ -132,6 +158,7 @@ export function InstructorDashboard({
     sessionId: string
     grantId: string
   } | null>(null)
+  const [dismissedGrantId, setDismissedGrantId] = useState<string | null>(null)
 
   const sessionId = selectedSession?.id ?? null
   const nowMs = useNowTick(Boolean(sessionId), 1000)
@@ -232,7 +259,10 @@ export function InstructorDashboard({
       if (!map[row.user_id]) {
         map[row.user_id] = {}
       }
-      map[row.user_id][row.task_id] = row
+      const existing = map[row.user_id][row.task_id]
+      if (!existing || row.updated_at >= existing.updated_at) {
+        map[row.user_id][row.task_id] = row
+      }
     }
     return map
   }, [progressRows])
@@ -266,9 +296,18 @@ export function InstructorDashboard({
     [grants, nowMs],
   )
 
+  const resolvedInspectedGrantId = useMemo(() => {
+    if (inspectedGrantId) return inspectedGrantId
+    const firstActive = activeGrants[0]
+    if (firstActive && firstActive.id !== dismissedGrantId) {
+      return firstActive.id
+    }
+    return null
+  }, [activeGrants, dismissedGrantId, inspectedGrantId])
+
   const inspectedSnapshot: WorkspaceAssistanceSnapshot | null = useMemo(() => {
-    if (!inspectedGrantId) return null
-    const grant = grants.find((g) => g.id === inspectedGrantId)
+    if (!resolvedInspectedGrantId) return null
+    const grant = grants.find((g) => g.id === resolvedInspectedGrantId)
     if (!grant) return null
     return {
       grant,
@@ -279,7 +318,21 @@ export function InstructorDashboard({
         (h) => h.participant_id === grant.participant_id,
       ),
     }
-  }, [grants, helpRequests, inspectedGrantId, progressByUser, tasks])
+  }, [grants, helpRequests, progressByUser, resolvedInspectedGrantId, tasks])
+
+  const handleInspectGrant = useCallback(
+    (grantId: string) => {
+      if (!sessionId) return
+      setDismissedGrantId(null)
+      setInspectedGrant({ sessionId, grantId })
+      window.requestAnimationFrame(() => {
+        document
+          .getElementById('instructor-readonly-assistance-view')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      })
+    },
+    [sessionId],
+  )
 
   const boundaryPermissionState: WorkspacePermissionState = useMemo(() => {
     if (inspectedSnapshot) {
@@ -839,117 +892,171 @@ export function InstructorDashboard({
                           return (
                             <div
                               key={member.user_id}
-                              className="quiet-row"
+                              className="quiet-row quiet-row--with-tasks"
                               role="listitem"
                             >
-                              <div className="quiet-row__main">
-                                <span
-                                  className={
-                                    stuckCount > 0
-                                      ? 'avatar-circle avatar-circle--amber'
-                                      : 'avatar-circle'
-                                  }
-                                  aria-hidden="true"
-                                >
-                                  {monogram || 'P'}
+                              <div className="quiet-row__header">
+                                <div className="quiet-row__main">
                                   <span
                                     className={
-                                      online
-                                        ? 'avatar-circle__dot'
-                                        : 'avatar-circle__dot avatar-circle__dot--idle'
+                                      stuckCount > 0
+                                        ? 'avatar-circle avatar-circle--amber'
+                                        : 'avatar-circle'
                                     }
-                                  />
-                                </span>
-
-                                <div className="quiet-row__identity">
-                                  <span className="quiet-row__name">
-                                    Participant {shortLabel}
+                                    aria-hidden="true"
+                                  >
+                                    {monogram || 'P'}
+                                    <span
+                                      className={
+                                        online
+                                          ? 'avatar-circle__dot'
+                                          : 'avatar-circle__dot avatar-circle__dot--idle'
+                                      }
+                                    />
                                   </span>
-                                  <span className="quiet-row__sub tabular">
-                                    <span>
-                                      {online ? 'Active' : 'Away'} ·{' '}
-                                      {formatRelativeAge(
-                                        member.last_seen_at,
+
+                                  <div className="quiet-row__identity">
+                                    <span className="quiet-row__name">
+                                      Participant {shortLabel}
+                                    </span>
+                                    <span className="quiet-row__sub tabular">
+                                      <span>
+                                        {online ? 'Active' : 'Away'} ·{' '}
+                                        {formatRelativeAge(
+                                          member.last_seen_at,
+                                          nowMs,
+                                        )}
+                                      </span>
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="quiet-row__progress">
+                                  <div className="ring-wrap">
+                                    <ProgressRing
+                                      completed={doneCount}
+                                      total={tasks.length}
+                                      size={32}
+                                      attention={stuckCount > 0}
+                                    />
+                                    <span className="ring-label">
+                                      {doneCount}/{tasks.length}
+                                    </span>
+                                  </div>
+                                  {stuckCount > 0 ? (
+                                    <StatusBadge tone="warning">
+                                      {stuckCount} stuck
+                                    </StatusBadge>
+                                  ) : tasks.length > 0 &&
+                                    doneCount === tasks.length ? (
+                                    <StatusBadge tone="ready" dot>
+                                      Done
+                                    </StatusBadge>
+                                  ) : (
+                                    <StatusBadge tone="neutral">
+                                      In progress
+                                    </StatusBadge>
+                                  )}
+                                </div>
+
+                                <div className="quiet-row__actions">
+                                  {grantActive && latestGrant ? (
+                                    <button
+                                      type="button"
+                                      className="btn-text btn-text--amber"
+                                      onClick={() =>
+                                        handleInspectGrant(latestGrant.id)
+                                      }
+                                    >
+                                      <IconClock size={15} />
+                                      Inspect (
+                                      {formatCountdown(
+                                        latestGrant.expires_at,
                                         nowMs,
                                       )}
-                                    </span>
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="quiet-row__progress">
-                                <div className="ring-wrap">
-                                  <ProgressRing
-                                    completed={doneCount}
-                                    total={tasks.length}
-                                    size={32}
-                                    attention={stuckCount > 0}
-                                  />
-                                  <span className="ring-label">
-                                    {doneCount}/{tasks.length}
-                                  </span>
-                                </div>
-                                {stuckCount > 0 ? (
-                                  <StatusBadge tone="warning">
-                                    {stuckCount} stuck
-                                  </StatusBadge>
-                                ) : tasks.length > 0 &&
-                                  doneCount === tasks.length ? (
-                                  <StatusBadge tone="ready" dot>
-                                    Done
-                                  </StatusBadge>
-                                ) : (
-                                  <StatusBadge tone="neutral">
-                                    In progress
-                                  </StatusBadge>
-                                )}
-                              </div>
-
-                              <div className="quiet-row__actions">
-                                {grantActive && latestGrant ? (
-                                  <button
-                                    type="button"
-                                    className="btn-text btn-text--amber"
-                                    onClick={() =>
-                                      sessionId &&
-                                      setInspectedGrant({
-                                        sessionId,
-                                        grantId: latestGrant.id,
-                                      })
-                                    }
-                                  >
-                                    <IconClock size={15} />
-                                    Inspect (
-                                    {formatCountdown(
-                                      latestGrant.expires_at,
-                                      nowMs,
-                                    )}
-                                    )
-                                  </button>
-                                ) : latestGrant?.status === 'requested' ? (
-                                  <StatusBadge tone="warning">
-                                    Awaiting approval
-                                  </StatusBadge>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    className="btn-text"
-                                    disabled={
-                                      selectedSession.status !== 'active' ||
-                                      busyKey === `perm-${member.user_id}`
-                                    }
-                                    onClick={() =>
-                                      void handleRequestPermission(
-                                        member.user_id,
                                       )
-                                    }
-                                  >
-                                    {busyKey === `perm-${member.user_id}`
-                                      ? 'Requesting…'
-                                      : 'Request read-only'}
-                                  </button>
-                                )}
+                                    </button>
+                                  ) : latestGrant?.status === 'requested' ? (
+                                    <StatusBadge tone="warning">
+                                      Awaiting approval
+                                    </StatusBadge>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="btn-text"
+                                      disabled={
+                                        selectedSession.status !== 'active' ||
+                                        busyKey === `perm-${member.user_id}`
+                                      }
+                                      onClick={() =>
+                                        void handleRequestPermission(
+                                          member.user_id,
+                                        )
+                                      }
+                                    >
+                                      {busyKey === `perm-${member.user_id}`
+                                        ? 'Requesting…'
+                                        : 'Request read-only'}
+                                    </button>
+                                  )}
+                                </div>
                               </div>
+
+                              {tasks.length > 0 && (
+                                <div
+                                  className="participant-task-list"
+                                  aria-label={`Task progress and notes for Participant ${shortLabel}`}
+                                >
+                                  {tasks.map((task, idx) => {
+                                    const progressRow = userProgress[task.id]
+                                    const status =
+                                      progressRow?.status ?? 'not_started'
+                                    const noteText =
+                                      progressRow?.note?.trim() ?? ''
+
+                                    return (
+                                      <div
+                                        key={task.id}
+                                        className={
+                                          status === 'stuck'
+                                            ? 'participant-task-item participant-task-item--attention'
+                                            : 'participant-task-item'
+                                        }
+                                      >
+                                        <div className="participant-task-item__top">
+                                          <div className="participant-task-item__left">
+                                            <span className="mono-label">
+                                              Step{' '}
+                                              {String(idx + 1).padStart(2, '0')}
+                                            </span>
+                                            <span className="participant-task-item__title">
+                                              {task.title}
+                                            </span>
+                                            <StatusBadge
+                                              tone={taskProgressTone(status)}
+                                              dot={status === 'done'}
+                                            >
+                                              {taskProgressLabel(status)}
+                                            </StatusBadge>
+                                          </div>
+                                          {progressRow && (
+                                            <span className="row-item__meta tabular">
+                                              {formatClockTime(
+                                                progressRow.updated_at,
+                                              )}
+                                            </span>
+                                          )}
+                                        </div>
+                                        {noteText && (
+                                          <p className="task-note-text">
+                                            {noteText}
+                                          </p>
+                                        )}
+                                      </div>
+                                    )
+                                  })}
+                                </div>
+                              )}
                             </div>
                           )
                         })}
@@ -1180,11 +1287,7 @@ export function InstructorDashboard({
                                   type="button"
                                   className="btn-text btn-text--amber"
                                   onClick={() =>
-                                    sessionId &&
-                                    setInspectedGrant({
-                                      sessionId,
-                                      grantId: latestGrant.id,
-                                    })
+                                    handleInspectGrant(latestGrant.id)
                                   }
                                 >
                                   <IconClock size={15} />
@@ -1312,11 +1415,7 @@ export function InstructorDashboard({
                                         type="button"
                                         className="btn-text btn-text--amber"
                                         onClick={() =>
-                                          sessionId &&
-                                          setInspectedGrant({
-                                            sessionId,
-                                            grantId: grant.id,
-                                          })
+                                          handleInspectGrant(grant.id)
                                         }
                                       >
                                         Open view
@@ -1409,7 +1508,12 @@ export function InstructorDashboard({
         permissionState={boundaryPermissionState}
         activeSnapshot={inspectedSnapshot}
         nowMs={nowMs}
-        onCloseSnapshot={() => setInspectedGrant(null)}
+        onCloseSnapshot={() => {
+          if (resolvedInspectedGrantId) {
+            setDismissedGrantId(resolvedInspectedGrantId)
+          }
+          setInspectedGrant(null)
+        }}
       />
 
       {!createFormVisible && (

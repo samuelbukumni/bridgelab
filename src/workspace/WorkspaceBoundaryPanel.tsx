@@ -30,6 +30,19 @@ function progressTone(status: string): BadgeTone {
   }
 }
 
+function progressLabel(status: string): string {
+  switch (status) {
+    case 'done':
+      return 'Done'
+    case 'in_progress':
+      return 'In progress'
+    case 'stuck':
+      return 'Stuck'
+    default:
+      return 'Not started'
+  }
+}
+
 export function WorkspaceBoundaryPanel({
   role,
   permissionState,
@@ -112,55 +125,58 @@ export function WorkspaceBoundaryPanel({
             </div>
           ) : (
             <>
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Task</th>
-                      <th>Status</th>
-                      <th>Participant note</th>
-                      <th>Updated</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {activeSnapshot.tasks.length === 0 ? (
-                      <tr>
-                        <td colSpan={4}>
-                          No tasks published in this session yet.
-                        </td>
-                      </tr>
-                    ) : (
-                      activeSnapshot.tasks.map((task) => {
-                        const row = activeSnapshot.progressByTaskId[task.id]
-                        const status = row?.status ?? 'not_started'
-                        return (
-                          <tr key={task.id}>
-                            <td className="cell-primary">{task.title}</td>
-                            <td>
-                              <StatusBadge
-                                tone={progressTone(status)}
-                                dot={status === 'done'}
-                              >
-                                {status.replace('_', ' ')}
-                              </StatusBadge>
-                            </td>
-                            <td>
-                              {row?.note ? (
-                                row.note
-                              ) : (
-                                <span className="row-item__meta">No note</span>
-                              )}
-                            </td>
-                            <td className="cell-mono tabular">
-                              {row ? formatClockTime(row.updated_at) : '—'}
-                            </td>
-                          </tr>
-                        )
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
+              {activeSnapshot.tasks.length === 0 ? (
+                <p className="row-item__meta">
+                  No tasks published in this session yet.
+                </p>
+              ) : (
+                <div className="stack" role="list" aria-label="Participant task progress and notes">
+                  {activeSnapshot.tasks.map((task, idx) => {
+                    const row = activeSnapshot.progressByTaskId[task.id]
+                    const status = row?.status ?? 'not_started'
+                    const noteText = row?.note?.trim() ?? ''
+
+                    return (
+                      <div
+                        key={task.id}
+                        role="listitem"
+                        className={
+                          status === 'stuck'
+                            ? 'participant-task-item participant-task-item--attention'
+                            : 'participant-task-item'
+                        }
+                      >
+                        <div className="participant-task-item__top">
+                          <div className="participant-task-item__left">
+                            <span className="mono-label">
+                              Step {String(idx + 1).padStart(2, '0')}
+                            </span>
+                            <span className="participant-task-item__title">
+                              {task.title}
+                            </span>
+                            <StatusBadge
+                              tone={progressTone(status)}
+                              dot={status === 'done'}
+                            >
+                              {progressLabel(status)}
+                            </StatusBadge>
+                          </div>
+                          <span className="row-item__meta tabular">
+                            {row ? formatClockTime(row.updated_at) : '—'}
+                          </span>
+                        </div>
+                        {noteText ? (
+                          <p className="task-note-text">{noteText}</p>
+                        ) : (
+                          <span className="task-note-text--empty">
+                            No note added
+                          </span>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
 
               {activeSnapshot.helpRequests.length > 0 && (
                 <div className="stack">
