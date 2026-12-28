@@ -1,0 +1,13 @@
+BridgeLab — AWS Agent Toolkit Amplify skill proof
+Date: 2026-12-28T05:08:36+01:00
+
+Official install command (AWS Amplify docs, "Deploy with AI coding agents"):
+  aws agent-toolkit add-skill --skill-name aws-amplify
+
+Attempted on the build machine (AWS CLI 2.44.8, which includes aws amplifygen3):
+- First attempt: "No supported AI coding agents found" (no Kiro/Claude Code/Cursor agent installed there).
+- After creating agent skill directories, the command failed to reach the Agent Toolkit endpoint through the machine's egress proxy.
+
+Fallback used so work could proceed honestly: the aws-amplify skill (version 3) was read directly from the official aws/agent-toolkit-for-aws repository (skills/core-skills/aws-amplify/SKILL.md) and followed for the Gen 3 workflow: aws amplifygen3 local init --type fullstack, amplify.jsonc committed, migrations/ for schema + RLS, preview deploys only without explicit approval.
+
+TODO before submission: run the official add-skill command on a machine with a supported agent and append its successful output here.
