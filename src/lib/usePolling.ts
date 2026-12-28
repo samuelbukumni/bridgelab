@@ -109,13 +109,11 @@ export function usePolling<T>(
         }
       } catch (err) {
         if (!mountedRef.current || activeKeyRef.current !== targetKey) return
+        console.error('[BridgeLab Polling]', err)
         setState((prev) => ({
           key: targetKey,
           data: prev.key === targetKey ? prev.data : null,
-          error:
-            err instanceof Error
-              ? err.message
-              : 'Unable to reach the Amplify Gen 3 backend.',
+          error: 'Unable to sync with BridgeLab right now. Check your connection and try again.',
           notConnected: false,
           isLoading: false,
           isRefreshing: false,

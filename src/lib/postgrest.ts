@@ -174,36 +174,206 @@ export function notConnectedResult<T>(featureName: string): DataResult<T> {
   }
 }
 
-export function formatPostgrestError(error: PostgrestError | unknown): string {
+const RAW_DB_ERROR_PATTERN =
+  /\b(permission denied|row-level security|relation\s+"|table\s+"?|column\s+"?|constraint\s+"?|syntax error|violates\s+|duplicate key|null value in column|invalid input syntax|schema\s+"|postgrest|pgrst\d+|jwt|sqlstate)\b/i
+
+const KNOWN_RPC_FRIENDLY_MESSAGES: readonly {
+  match: RegExp
+  friendly: string
+}[] = [
+  {
+    match: /invalid or expired join code/i,
+    friendly:
+      'That join code is invalid or has expired. Double-check the code with your instructor and try again.',
+  },
+  {
+    match: /session title must be/i,
+    friendly: 'Enter a session title between 1 and 160 characters and try again.',
+  },
+  {
+    match: /session description must be/i,
+    friendly: 'Keep the session description under 4,000 characters and try again.',
+  },
+  {
+    match: /failed to allocate a unique join code/i,
+    friendly: 'Could not generate a join code right now. Please try again.',
+  },
+  {
+    match: /help request message must be/i,
+    friendly: 'Enter a short description of what you need help with and try again.',
+  },
+  {
+    match: /only participants of an active session can request help/i,
+    friendly:
+      'You can only request help while joined as a participant in an active session. Refresh and try again.',
+  },
+  {
+    match: /task does not belong to this session/i,
+    friendly:
+      'The selected task is no longer part of this session. Refresh the page and try again.',
+  },
+  {
+    match: /help request not found/i,
+    friendly: 'This help request could not be found. Refresh to see the latest queue.',
+  },
+  {
+    match: /only the participant or session instructor can resolve/i,
+    friendly:
+      'Only the participant who opened this request or the session instructor can resolve it.',
+  },
+  {
+    match: /help request is already resolved/i,
+    friendly: 'This help request is already marked resolved. Refresh to see the latest state.',
+  },
+  {
+    match: /only the instructor of an active session can request permission/i,
+    friendly:
+      'Only the instructor of an active session can request read-only access. Refresh and try again.',
+  },
+  {
+    match: /target user is not a participant in this session/i,
+    friendly:
+      'This user is no longer listed as a participant in the session. Refresh and try again.',
+  },
+  {
+    match: /pending or active permission grant already exists/i,
+    friendly:
+      'A permission request is already pending or active for this participant. Refresh to check its status.',
+  },
+  {
+    match: /permission (request|grant) not found/i,
+    friendly: 'This permission request could not be found. Refresh to see the latest status.',
+  },
+  {
+    match: /only the participant can (approve or deny|revoke)/i,
+    friendly: 'Only the participant can approve, deny, or revoke workspace access.',
+  },
+  {
+    match: /only pending permission requests can be decided/i,
+    friendly: 'This permission request has already been decided. Refresh to see its current state.',
+  },
+  {
+    match: /cannot approve permission for an inactive or expired session/i,
+    friendly: 'This session has ended or expired, so permission can no longer be approved.',
+  },
+  {
+    match: /permission grant cannot be revoked in its current state/i,
+    friendly: 'This permission grant is already inactive. Refresh to see the latest status.',
+  },
+  {
+    match: /you are not a member of this session/i,
+    friendly: 'You are not a member of this session. Rejoin with a valid join code and try again.',
+  },
+  {
+    match: /authentication required/i,
+    friendly: 'Your session expired. Sign in again and retry.',
+  },
+]
+
+function isNetworkError(error: unknown, rawMessage: string): boolean {
+  if (error instanceof TypeError && /fetch|network/i.test(rawMessage)) {
+    return true
+  }
+  return /failed to fetch|networkerror|load failed|timeout|aborted/i.test(
+    rawMessage,
+  )
+}
+
+export function formatPostgrestError(
+  error: PostgrestError | unknown,
+  fallbackCode: string | null = null,
+): string {
   if (!error) {
-    return 'An unexpected database request error occurred.'
+    return 'Something went wrong while contacting BridgeLab. Please try again.'
   }
 
-  if (typeof error === 'object' && error !== null && 'message' in error) {
+  // Client-side validation errors created locally in src/lib/* are safe to display directly.
+  if (
+    fallbackCode === 'INVALID_INPUT' &&
+    error instanceof Error &&
+    error.message.trim().length > 0
+  ) {
+    return error.message.trim()
+  }
+
+  let code = fallbackCode ?? ''
+  let rawMessage = ''
+
+  if (typeof error === 'object' && error !== null) {
     const pgError = error as Partial<PostgrestError>
-    const code = pgError.code ?? ''
-
-    if (code === '42501' || code === 'PGRST301') {
-      return (
-        pgError.message ||
-        'You do not have permission to perform this action. Make sure you are signed in and authorized for this session.'
-      )
+    if (typeof pgError.code === 'string' && pgError.code.trim()) {
+      code = pgError.code.trim()
     }
-
-    if (code === 'PGRST202' || code === '42P01' || code === '42883') {
-      return 'Required database tables or RPC functions were not found on this backend. Apply the SQL migrations in migrations/ first.'
+    if (typeof pgError.message === 'string') {
+      rawMessage = pgError.message.trim()
     }
+  } else if (typeof error === 'string') {
+    rawMessage = error.trim()
+  }
 
-    if (typeof pgError.message === 'string' && pgError.message.trim().length > 0) {
-      return pgError.message
+  if (rawMessage) {
+    const matchedRpc = KNOWN_RPC_FRIENDLY_MESSAGES.find((entry) =>
+      entry.match.test(rawMessage),
+    )
+    if (matchedRpc) {
+      return matchedRpc.friendly
     }
   }
 
-  if (error instanceof Error && error.message) {
-    return error.message
+  if (isNetworkError(error, rawMessage)) {
+    return 'Could not reach BridgeLab right now. Check your connection and try again.'
   }
 
-  return 'An unexpected database request error occurred.'
+  if (code === '42501' || code === 'PGRST301' || code === 'PGRST302') {
+    return 'You do not have permission to complete this action right now. Refresh or sign in again, then retry.'
+  }
+
+  if (code === '23505') {
+    return 'That record already exists. Refresh the page to see the latest state and try again.'
+  }
+
+  if (code === '23503') {
+    return 'A related session or task could not be found. Refresh the page and try again.'
+  }
+
+  if (
+    code === '23514' ||
+    code === '23502' ||
+    code === '22P02' ||
+    code === '22001' ||
+    code === '22023'
+  ) {
+    return 'Some of the submitted details were not valid. Check your input and try again.'
+  }
+
+  if (code === 'PGRST116') {
+    return 'The requested item was not found or has already changed. Refresh and try again.'
+  }
+
+  if (
+    code === 'PGRST202' ||
+    code === 'PGRST204' ||
+    code === '42P01' ||
+    code === '42883' ||
+    code === '42703'
+  ) {
+    return 'BridgeLab is temporarily unable to process this request. Please refresh and try again shortly.'
+  }
+
+  if (code === '57014' || code.startsWith('08') || code.startsWith('53')) {
+    return 'The server took too long to respond. Please try again in a moment.'
+  }
+
+  // Never surface raw Postgres/PostgREST diagnostics to end users.
+  if (
+    rawMessage &&
+    !RAW_DB_ERROR_PATTERN.test(rawMessage) &&
+    (code === 'P0001' || code === 'P0002')
+  ) {
+    return `${rawMessage.replace(/\.$/, '')}. Please try again.`
+  }
+
+  return 'Something went wrong while saving your changes. Please try again.'
 }
 
 export function errorResult<T>(
@@ -218,10 +388,17 @@ export function errorResult<T>(
       ? (error as { code: string }).code
       : fallbackCode
 
+  if (code !== 'INVALID_INPUT' && code !== 'NO_SESSION') {
+    console.error('[BridgeLab Data API]', {
+      code,
+      error,
+    })
+  }
+
   return {
     ok: false,
     data: null,
-    error: formatPostgrestError(error),
+    error: formatPostgrestError(error, fallbackCode),
     code,
     notConnected: false,
   }

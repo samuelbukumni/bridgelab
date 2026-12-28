@@ -42,7 +42,7 @@ export function LandingPage() {
 
               <div className="hero__actions">
                 <Link
-                  to={data ? '/app/instructor' : '/sign-up'}
+                  to={data ? '/app' : '/sign-up'}
                   id="hero-create-session"
                   className="btn btn--primary btn--lg"
                 >

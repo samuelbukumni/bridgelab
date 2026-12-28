@@ -41,6 +41,7 @@ export interface AuthConfigStatus {
 export interface AuthActionResult {
   ok: boolean
   signedIn: boolean
+  user?: User | null
   requiresVerification?: boolean
   requiresTwoFactor?: boolean
   error: string | null
@@ -135,11 +136,15 @@ export function useAuthSession(): UseSessionResult {
   return useSessionStore(store, refetch)
 }
 
+let signOutInFlight = false
+
 export function formatAuthError(error: unknown): string {
-  if (!error) return 'An unexpected authentication error occurred.'
+  if (!error) return 'An unexpected authentication error occurred. Please try again.'
+
+  console.error('[BridgeLab Auth]', error)
 
   if (isAuthRetryableFetchError(error)) {
-    return 'Unable to reach the Amplify Gen 3 auth backend. Check that the backend is running and your network connection is active.'
+    return 'Unable to reach BridgeLab right now. Check your connection and try again.'
   }
 
   if (isAuthError(error)) {
@@ -151,7 +156,7 @@ export function formatAuthError(error: unknown): string {
       case 'user_already_exists':
         return 'An account with this email address already exists. Try signing in instead.'
       case 'weak_password':
-        return error.message || 'Please choose a stronger password.'
+        return 'Please choose a stronger password (at least 8 characters) and try again.'
       case 'email_not_confirmed':
         return 'Please verify your email address before signing in.'
       case 'over_request_rate_limit':
@@ -161,15 +166,11 @@ export function formatAuthError(error: unknown): string {
       case 'email_address_invalid':
         return 'Please enter a valid email address.'
       default:
-        return error.message || 'Authentication request failed.'
+        return 'Authentication could not be completed. Please try again.'
     }
   }
 
-  if (error instanceof Error && error.message) {
-    return error.message
-  }
-
-  return 'An unexpected authentication error occurred.'
+  return 'An unexpected authentication error occurred. Please try again.'
 }
 
 export async function signUpWithEmail(params: {
@@ -207,6 +208,7 @@ export async function signUpWithEmail(params: {
     return {
       ok: true,
       signedIn: true,
+      user: data.user ?? data.session.user ?? null,
       error: null,
     }
   }
@@ -214,6 +216,7 @@ export async function signUpWithEmail(params: {
   return {
     ok: true,
     signedIn: false,
+    user: data.user ?? null,
     requiresVerification: true,
     error: null,
   }
@@ -258,7 +261,8 @@ export async function signInWithEmail(params: {
   return {
     ok: true,
     signedIn: Boolean(data.session),
-    error: data.session ? null : 'Sign-in completed without an active session.',
+    user: data.session?.user ?? data.user ?? null,
+    error: data.session ? null : 'Sign-in completed without an active session. Please try again.',
   }
 }
 
@@ -267,26 +271,45 @@ export async function signOutUser(): Promise<{ error: string | null }> {
     return { error: null }
   }
 
-  const { error } = await authClient.signOut()
-  if (error) {
-    return { error: formatAuthError(error) }
+  signOutInFlight = true
+  try {
+    const { error } = await authClient.signOut()
+
+    // Guarantee the reactive store reflects signed-out immediately even if an
+    // in-flight polling `getSession()` bumped the auth store's internal epoch.
+    if (authClient.$store.get().data !== null || authClient.$store.get().likelySignedIn !== false) {
+      authClient.$store.set({
+        data: null,
+        isPending: false,
+        isRefetching: false,
+        error: null,
+        likelySignedIn: false,
+      })
+    }
+
+    if (error) {
+      return { error: formatAuthError(error) }
+    }
+    return { error: null }
+  } finally {
+    signOutInFlight = false
   }
-  return { error: null }
 }
 
 /**
  * Returns the active Better Auth JWT (`access_token`) for authenticating
  * PostgREST Data API requests as the `authenticated` PostgreSQL role.
- * Returns `null` when no backend is configured or no user session is active.
+ * Returns `null` when no backend is configured, sign-out is in flight, or no
+ * user session is active.
  */
 export async function getAuthAccessToken(): Promise<string | null> {
-  if (!authClient) {
+  if (!authClient || signOutInFlight) {
     return null
   }
 
   try {
     const { data, error } = await authClient.getSession()
-    if (error || !data.session?.access_token) {
+    if (signOutInFlight || error || !data.session?.access_token) {
       return null
     }
     return data.session.access_token

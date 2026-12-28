@@ -66,7 +66,7 @@ export function WorkspaceBoundaryPanel({
     >
       <div className="panel__header">
         <div>
-          <p className="mono-label">Workspace boundary</p>
+          <p className="mono-label">Workspace Provider Boundary</p>
           <h3 id={`workspace-boundary-heading-${role}`} className="panel__title">
             {provider.displayName}
           </h3>
@@ -91,8 +91,10 @@ export function WorkspaceBoundaryPanel({
                 Scoped read-only assistance view
               </p>
               <h4 className="panel__title">
-                Participant{' '}
-                <code>{shortId(activeSnapshot.participantId, 12)}</code>
+                Participant:{' '}
+                {activeSnapshot.participantName ?? (
+                  <code>{shortId(activeSnapshot.participantId, 12)}</code>
+                )}
               </h4>
             </div>
 

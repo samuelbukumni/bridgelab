@@ -4,6 +4,7 @@ import { StatusBadge, type BadgeTone } from '../components/StatusBadge'
 import type {
   HelpRequestRow,
   PermissionGrantRow,
+  ProfileRow,
   PublicSession,
   TaskProgressRow,
   TaskProgressStatus,
@@ -28,7 +29,7 @@ import {
   revokePermission,
 } from '../lib/permissions'
 import { errorResult, okResult, type DataResult } from '../lib/postgrest'
-import { joinSession, sendHeartbeat } from '../lib/sessions'
+import { joinSession, listProfilesByIds, sendHeartbeat } from '../lib/sessions'
 import {
   listSessionTasks,
   listTaskProgress,
@@ -50,6 +51,7 @@ interface ParticipantSessionBundle {
   progress: TaskProgressRow[]
   helpRequests: HelpRequestRow[]
   grants: PermissionGrantRow[]
+  instructorProfile: ProfileRow | null
 }
 
 const PROGRESS_OPTIONS: readonly { value: TaskProgressStatus; label: string }[] =
@@ -95,15 +97,18 @@ export function ParticipantDashboard({
     lastSeenAt: string | null
     error: string | null
   } | null>(null)
+  const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0)
 
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionSuccess, setActionSuccess] = useState<string | null>(null)
   const [busyKey, setBusyKey] = useState<string | null>(null)
 
   const sessionId = selectedSession?.id ?? null
+  const instructorId = selectedSession?.instructor_id ?? null
   const nowMs = useNowTick(Boolean(sessionId), 1000)
+  const effectiveNowMs = nowMs + serverClockOffsetMs
 
-  const helpTaskId = sessionId ? (helpTaskBySession[sessionId] ?? '') : ''
+  const rawHelpTaskId = sessionId ? (helpTaskBySession[sessionId] ?? '') : ''
   const lastHeartbeatAt =
     selectedSession?.status === 'active' &&
     heartbeatState?.sessionId === sessionId
@@ -115,6 +120,27 @@ export function ParticipantDashboard({
       ? heartbeatState.error
       : null
 
+  const pulseHeartbeat = useCallback(async (targetSessionId: string) => {
+    const res = await sendHeartbeat(targetSessionId)
+    if (res.ok) {
+      const serverTs = Date.parse(res.data.lastSeenAt)
+      if (Number.isFinite(serverTs)) {
+        setServerClockOffsetMs(serverTs - Date.now())
+      }
+      setHeartbeatState({
+        sessionId: targetSessionId,
+        lastSeenAt: res.data.lastSeenAt,
+        error: null,
+      })
+    } else {
+      setHeartbeatState({
+        sessionId: targetSessionId,
+        lastSeenAt: null,
+        error: res.error,
+      })
+    }
+  }, [])
+
   const fetchParticipantBundle = useCallback(async (): Promise<
     DataResult<ParticipantSessionBundle>
   > => {
@@ -122,10 +148,11 @@ export function ParticipantDashboard({
       return errorResult(new Error('No session selected.'), 'NO_SESSION')
     }
 
-    const [tasksRes, helpRes, grantsRes] = await Promise.all([
+    const [tasksRes, helpRes, grantsRes, profilesRes] = await Promise.all([
       listSessionTasks(sessionId),
       listSessionHelpRequests(sessionId),
       listSessionPermissionGrants(sessionId),
+      instructorId ? listProfilesByIds([instructorId]) : Promise.resolve(okResult([])),
     ])
 
     const firstFailure = [tasksRes, helpRes, grantsRes].find((r) => !r.ok)
@@ -144,8 +171,12 @@ export function ParticipantDashboard({
       progress: progressRes.data,
       helpRequests: helpRes.ok ? helpRes.data : [],
       grants: grantsRes.ok ? grantsRes.data : [],
+      instructorProfile:
+        profilesRes.ok && profilesRes.data.length > 0
+          ? profilesRes.data[0]
+          : null,
     })
-  }, [sessionId])
+  }, [instructorId, sessionId])
 
   const poll = usePolling<ParticipantSessionBundle>(fetchParticipantBundle, {
     enabled: Boolean(sessionId),
@@ -153,7 +184,8 @@ export function ParticipantDashboard({
     resetKey: sessionId,
   })
 
-  // Periodic presence heartbeat while participating in an active session
+  // Periodic presence heartbeat while participating in an active session,
+  // plus immediate refresh when the tab returns to focus/visibility.
   useEffect(() => {
     if (!sessionId || selectedSession?.status !== 'active') {
       return
@@ -161,21 +193,8 @@ export function ParticipantDashboard({
 
     let cancelled = false
     const beat = async () => {
-      const res = await sendHeartbeat(sessionId)
       if (cancelled) return
-      if (res.ok) {
-        setHeartbeatState({
-          sessionId,
-          lastSeenAt: res.data.lastSeenAt,
-          error: null,
-        })
-      } else {
-        setHeartbeatState({
-          sessionId,
-          lastSeenAt: null,
-          error: res.error,
-        })
-      }
+      await pulseHeartbeat(sessionId)
     }
 
     const kickoff = window.setTimeout(() => {
@@ -188,12 +207,23 @@ export function ParticipantDashboard({
       }
     }, 15_000)
 
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void beat()
+      }
+    }
+
+    document.addEventListener('visibilitychange', onFocusOrVisible)
+    window.addEventListener('focus', onFocusOrVisible)
+
     return () => {
       cancelled = true
       window.clearTimeout(kickoff)
       window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onFocusOrVisible)
+      window.removeEventListener('focus', onFocusOrVisible)
     }
-  }, [selectedSession?.status, sessionId])
+  }, [pulseHeartbeat, selectedSession?.status, sessionId])
 
   const tasks = useMemo(() => poll.data?.tasks ?? [], [poll.data?.tasks])
   const progressRows = useMemo(
@@ -205,6 +235,13 @@ export function ParticipantDashboard({
     [poll.data?.helpRequests],
   )
   const grants = useMemo(() => poll.data?.grants ?? [], [poll.data?.grants])
+  const instructorDisplayName =
+    poll.data?.instructorProfile?.display_name?.trim() || 'Your instructor'
+
+  const helpTaskId = useMemo(
+    () => (tasks.some((t) => t.id === rawHelpTaskId) ? rawHelpTaskId : ''),
+    [rawHelpTaskId, tasks],
+  )
 
   const ownProgressByTaskId = useMemo(() => {
     const map: Record<string, TaskProgressRow> = {}
@@ -237,9 +274,9 @@ export function ParticipantDashboard({
       grants.filter(
         (g) =>
           g.participant_id === currentUserId &&
-          isPermissionGrantCurrentlyActive(g, nowMs),
+          isPermissionGrantCurrentlyActive(g, effectiveNowMs),
       ),
-    [currentUserId, grants, nowMs],
+    [currentUserId, effectiveNowMs, grants],
   )
 
   const boundaryPermissionState: WorkspacePermissionState = useMemo(() => {
@@ -307,6 +344,9 @@ export function ParticipantDashboard({
       delete next[taskId]
       return next
     })
+    if (sessionId && selectedSession?.status === 'active') {
+      void pulseHeartbeat(sessionId)
+    }
     await poll.refresh()
   }
 
@@ -336,8 +376,10 @@ export function ParticipantDashboard({
     }
 
     setHelpMessage('')
-    setHelpTaskBySession((prev) => ({ ...prev, [sessionId]: '' }))
     setActionSuccess('Help request queued for the instructor.')
+    if (selectedSession?.status === 'active') {
+      void pulseHeartbeat(sessionId)
+    }
     await poll.refresh()
   }
 
@@ -350,6 +392,9 @@ export function ParticipantDashboard({
     if (!res.ok) {
       setActionError(res.error)
       return
+    }
+    if (sessionId && selectedSession?.status === 'active') {
+      void pulseHeartbeat(sessionId)
     }
     await poll.refresh()
   }
@@ -372,6 +417,9 @@ export function ParticipantDashboard({
         ? 'Approved read-only access for 15 minutes. You can revoke it anytime.'
         : 'Denied the instructor permission request.',
     )
+    if (sessionId && selectedSession?.status === 'active') {
+      void pulseHeartbeat(sessionId)
+    }
     await poll.refresh()
   }
 
@@ -388,6 +436,9 @@ export function ParticipantDashboard({
     setActionSuccess(
       'Permission grant revoked immediately and recorded in the session audit log.',
     )
+    if (sessionId && selectedSession?.status === 'active') {
+      void pulseHeartbeat(sessionId)
+    }
     await poll.refresh()
   }
 
@@ -423,7 +474,7 @@ export function ParticipantDashboard({
               {heartbeatError
                 ? 'Heartbeat failed'
                 : lastHeartbeatAt
-                  ? `Active ${formatRelativeAge(lastHeartbeatAt, nowMs)}`
+                  ? `Active ${formatRelativeAge(lastHeartbeatAt, effectiveNowMs)}`
                   : 'Connecting…'}
             </StatusBadge>
             <button
@@ -469,17 +520,17 @@ export function ParticipantDashboard({
                   Permission requested
                 </p>
                 <h2 id={`pending-grant-${grant.id}`} className="panel__title">
-                  Your instructor asked for a read-only look
+                  {instructorDisplayName} asked for a read-only look
                 </h2>
               </div>
             </div>
             <StatusBadge tone="warning">Read-only · 15 min</StatusBadge>
           </div>
           <p className="panel__description">
-            Approving lets your instructor view your task statuses, personal
-            notes, and help messages for <strong>15 minutes</strong>. No remote
-            desktop or terminal access exists, and you can revoke access anytime
-            with one click.
+            Approving lets {instructorDisplayName} view your task statuses,
+            personal notes, and help messages for <strong>15 minutes</strong>.
+            No remote desktop or terminal access exists, and you can revoke
+            access anytime with one click.
           </p>
           <div className="cell-actions">
             <button
@@ -527,13 +578,13 @@ export function ParticipantDashboard({
                   Read-only access active
                 </p>
                 <h2 id={`active-grant-${grant.id}`} className="panel__title">
-                  Instructor can view your progress &amp; notes
+                  {instructorDisplayName} can view your progress &amp; notes
                 </h2>
               </div>
             </div>
             <span className="countdown-pill">
               <IconClock size={16} />
-              {formatCountdown(grant.expires_at, nowMs)} left
+              {formatCountdown(grant.expires_at, effectiveNowMs)} left
             </span>
           </div>
           <div className="callout__row">
@@ -618,7 +669,6 @@ export function ParticipantDashboard({
           </div>
         </div>
       )}
-
       {!selectedSession ? (
         <div className="empty-state">
           <p className="empty-state__title">No session joined yet</p>
@@ -962,7 +1012,7 @@ export function ParticipantDashboard({
                     {grants.map((grant) => {
                       const active = isPermissionGrantCurrentlyActive(
                         grant,
-                        nowMs,
+                        effectiveNowMs,
                       )
                       const displayStatus =
                         grant.status === 'approved' && !active
@@ -987,7 +1037,10 @@ export function ParticipantDashboard({
                             {active ? (
                               <span className="countdown-pill">
                                 <IconClock size={14} />
-                                {formatCountdown(grant.expires_at, nowMs)}
+                                {formatCountdown(
+                                  grant.expires_at,
+                                  effectiveNowMs,
+                                )}
                               </span>
                             ) : grant.decided_at ? (
                               formatClockTime(grant.decided_at)

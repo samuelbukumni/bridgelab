@@ -2,8 +2,10 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { IconAlert } from '../components/Icons'
 import { Navbar } from '../components/Navbar'
 import { authConfig, signInWithEmail, useAuthSession } from '../lib/auth'
+import { resolveUserDisplayName } from '../lib/format'
 import { Link } from '../lib/router'
 import { sanitizeNextPath, useRouter } from '../lib/router-context'
+import { upsertOwnProfile } from '../lib/sessions'
 
 export function SignInPage() {
   const { data, isPending } = useAuthSession()
@@ -41,16 +43,26 @@ export function SignInPage() {
       email: trimmedEmail,
       password,
     })
-    setIsSubmitting(false)
 
     if (!result.ok) {
+      setIsSubmitting(false)
       setErrorMessage(result.error ?? 'Sign-in failed. Please try again.')
       return
     }
 
     if (result.signedIn) {
+      const displayName = resolveUserDisplayName(
+        result.user ?? { email: trimmedEmail },
+      )
+      if (displayName) {
+        await upsertOwnProfile(displayName, result.user?.id)
+      }
+      setIsSubmitting(false)
       navigate(nextPath, { replace: true })
+      return
     }
+
+    setIsSubmitting(false)
   }
 
   return (
