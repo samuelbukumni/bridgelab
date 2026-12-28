@@ -1,6 +1,5 @@
 import {
   BrandLogoMark,
-  IconArrowRight,
   IconCheck,
   IconClock,
   IconCodeBadge,
@@ -38,8 +37,7 @@ export function LandingPage() {
                   id="hero-create-session"
                   className="btn btn--primary btn--lg"
                 >
-                  {data ? 'Open your sessions' : 'Create free session'}
-                  <IconArrowRight size={17} />
+                  {data ? 'Open your sessions' : 'Start a free session'}
                 </Link>
                 <Link
                   to={
@@ -51,11 +49,13 @@ export function LandingPage() {
                   className="btn btn--ghost btn--lg"
                 >
                   <IconCodeBadge size={18} />
-                  <span>I have a join code</span>
+                  <span>Join with a code</span>
                 </Link>
               </div>
 
-              <p className="hero__trust">Free on AWS Amplify · Open source</p>
+              <p className="hero__trust">
+                Built on AWS Amplify Gen 3 · Open source
+              </p>
             </div>
 
             <InstructorBoardPreview />
@@ -94,8 +94,8 @@ export function LandingPage() {
                   <h3>Follow progress and spot blockers quietly</h3>
                   <p>
                     See who is active, which step each participant is working
-                    on, and any notes they leave behind. Anyone who gets stuck
-                    can queue a help request tied to the exact step.
+                    on, and any notes or error snippets they save. Anyone who
+                    gets stuck can queue a help request tied to the exact step.
                   </p>
                 </div>
               </li>
@@ -162,7 +162,7 @@ export function LandingPage() {
 
               <div
                 className="consent-preview"
-                aria-label="Example permission request card shown to participants"
+                aria-label="Permission request card shown to participants"
               >
                 <div className="consent-preview__head">
                   <div className="consent-preview__title-wrap">
@@ -220,7 +220,7 @@ export function LandingPage() {
             <div className="section-intro">
               <p className="eyebrow">Built for both sides of the room</p>
               <h2 id="roles-heading">
-                One platform for instructors and participants.
+                One workspace for instructors and participants.
               </h2>
             </div>
 
@@ -275,7 +275,8 @@ export function LandingPage() {
                   <li>
                     <IconCheck size={16} className="check-list__icon" />
                     <span>
-                      Update task status and attach error notes as you work
+                      Update task status and save code snippets or notes as you
+                      work
                     </span>
                   </li>
                   <li>
@@ -296,7 +297,10 @@ export function LandingPage() {
           </div>
         </section>
 
-        <section className="landing-section landing-cta" aria-labelledby="cta-heading">
+        <section
+          className="landing-section landing-cta"
+          aria-labelledby="cta-heading"
+        >
           <div className="landing-container">
             <div className="cta-band">
               <div className="cta-band__copy">
@@ -304,18 +308,17 @@ export function LandingPage() {
                   Run your next workshop with calm clarity.
                 </h2>
                 <p>
-                  Create a live session in under a minute — free on AWS Amplify
-                  and open source.
+                  Start a live session in under a minute — built on AWS Amplify
+                  Gen 3 and open source.
                 </p>
               </div>
               <div className="cta-band__actions">
                 <Link
                   to={data ? '/app' : '/sign-up'}
                   id="footer-create-session"
-                  className="btn btn--primary btn--lg"
+                  className="btn btn--subtle btn--lg"
                 >
-                  {data ? 'Open your sessions' : 'Create free session'}
-                  <IconArrowRight size={17} />
+                  {data ? 'Open your sessions' : 'Create free account'}
                 </Link>
                 <Link
                   to={
@@ -325,7 +328,7 @@ export function LandingPage() {
                   }
                   className="btn btn--ghost btn--lg"
                 >
-                  I have a join code
+                  Join with a code
                 </Link>
               </div>
             </div>

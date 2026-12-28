@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
+  IconCalendar,
   IconChatBubble,
-  IconChevronDown,
+  IconCheckCircle,
+  IconCircle,
   IconClipboard,
   IconClock,
   IconCodeBadge,
   IconRefresh,
+  IconSessions,
   IconShield,
 } from '../components/Icons'
 import { StatusBadge, type BadgeTone } from '../components/StatusBadge'
@@ -46,12 +49,18 @@ import {
 import { useNowTick, usePolling } from '../lib/usePolling'
 import type { WorkspacePermissionState } from '../workspace/types'
 import { WorkspaceBoundaryPanel } from '../workspace/WorkspaceBoundaryPanel'
+import type { AppNavSection, DashboardNavBadges } from './ProtectedAppShell'
 
 interface ParticipantDashboardProps {
   currentUserId: string
+  currentUserName: string
+  sessions: readonly PublicSession[]
   selectedSession: PublicSession | null
+  activeSection: AppNavSection
+  onSelectSection: (section: AppNavSection) => void
   onSelectSession: (sessionId: string) => void
   onSessionsChanged: () => Promise<void>
+  onBadgeSummary: (badges: DashboardNavBadges) => void
 }
 
 interface ParticipantSessionBundle {
@@ -69,6 +78,19 @@ const PROGRESS_OPTIONS: readonly { value: TaskProgressStatus; label: string }[] 
     { value: 'done', label: 'Done' },
     { value: 'stuck', label: 'Stuck' },
   ]
+
+function getTimeGreeting(): string {
+  const hour = new Date().getHours()
+  if (hour < 12) return 'Good morning'
+  if (hour < 18) return 'Good afternoon'
+  return 'Good evening'
+}
+
+function getFirstName(fullName: string): string {
+  const trimmed = fullName.trim()
+  if (!trimmed) return 'there'
+  return trimmed.split(/\s+/)[0] ?? trimmed
+}
 
 function grantTone(status: PermissionGrantRow['status']): BadgeTone {
   switch (status) {
@@ -90,21 +112,26 @@ function formatGrantScope(scope: string): string {
 
 export function ParticipantDashboard({
   currentUserId,
+  currentUserName,
+  sessions,
   selectedSession,
+  activeSection,
+  onSelectSection,
   onSelectSession,
   onSessionsChanged,
+  onBadgeSummary,
 }: ParticipantDashboardProps) {
   const [joinCode, setJoinCode] = useState('')
   const [joinCodeError, setJoinCodeError] = useState<string | null>(null)
   const [isJoining, setIsJoining] = useState(false)
 
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
   const [helpTaskBySession, setHelpTaskBySession] = useState<
     Record<string, string>
   >({})
   const [helpMessage, setHelpMessage] = useState('')
   const [helpMessageError, setHelpMessageError] = useState<string | null>(null)
   const [isSubmittingHelp, setIsSubmittingHelp] = useState(false)
-  const [mobileHelpOpen, setMobileHelpOpen] = useState(false)
 
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({})
   const [heartbeatState, setHeartbeatState] = useState<{
@@ -201,8 +228,7 @@ export function ParticipantDashboard({
     resetKey: sessionId,
   })
 
-  // Periodic presence heartbeat while participating in an active session,
-  // plus immediate refresh when the tab returns to focus/visibility.
+  // Periodic presence heartbeat while participating in an active session
   useEffect(() => {
     if (!sessionId || selectedSession?.status !== 'active') {
       return
@@ -276,6 +302,11 @@ export function ParticipantDashboard({
     [ownProgressByTaskId, tasks],
   )
 
+  const openHelpCount = useMemo(
+    () => helpRequests.filter((h) => h.status !== 'resolved').length,
+    [helpRequests],
+  )
+
   const taskTitleById = useMemo(() => {
     const map: Record<string, string> = {}
     for (const t of tasks) {
@@ -301,6 +332,34 @@ export function ParticipantDashboard({
       ),
     [currentUserId, effectiveNowMs, grants],
   )
+
+  useEffect(() => {
+    onBadgeSummary({
+      openHelpCount,
+      pendingGrantsCount: pendingGrants.length + activeApprovedGrants.length,
+      completedTasksCount,
+      totalTasksCount: tasks.length,
+    })
+  }, [
+    activeApprovedGrants.length,
+    completedTasksCount,
+    onBadgeSummary,
+    openHelpCount,
+    pendingGrants.length,
+    tasks.length,
+  ])
+
+  const activeTask = useMemo(() => {
+    if (selectedTaskId) {
+      const match = tasks.find((t) => t.id === selectedTaskId)
+      if (match) return match
+    }
+    return (
+      tasks.find((t) => ownProgressByTaskId[t.id]?.status !== 'done') ??
+      tasks[0] ??
+      null
+    )
+  }, [ownProgressByTaskId, selectedTaskId, tasks])
 
   const boundaryPermissionState: WorkspacePermissionState = useMemo(() => {
     if (activeApprovedGrants.length > 0) return 'approved'
@@ -332,6 +391,7 @@ export function ParticipantDashboard({
 
     setJoinCode('')
     onSelectSession(res.data.session_id)
+    onSelectSection('tasks')
     setActionSuccess(`Joined "${res.data.title}".`)
     await onSessionsChanged()
   }
@@ -467,7 +527,21 @@ export function ParticipantDashboard({
     await poll.refresh()
   }
 
+  const jumpToHelpForTask = (taskId: string) => {
+    if (sessionId) {
+      setHelpTaskBySession((prev) => ({
+        ...prev,
+        [sessionId]: taskId,
+      }))
+    }
+    onSelectSection('help')
+    window.requestAnimationFrame(() => {
+      document.getElementById('help-message-input')?.focus()
+    })
+  }
+
   const hasPendingGrant = pendingGrants.length > 0
+  const firstName = getFirstName(currentUserName)
 
   const renderJoinForm = (primaryCta: boolean) => (
     <form
@@ -507,13 +581,11 @@ export function ParticipantDashboard({
             type="submit"
             id="participant-join-submit"
             className={
-              primaryCta
-                ? 'btn btn--primary btn--sm'
-                : 'btn btn--subtle btn--sm'
+              primaryCta ? 'btn btn--primary btn--sm' : 'btn btn--subtle btn--sm'
             }
             disabled={isJoining}
           >
-            {isJoining ? 'Joining…' : 'Join session'}
+            {isJoining ? 'Joining…' : 'Join Session'}
           </button>
         </div>
         {joinCodeError ? (
@@ -529,52 +601,77 @@ export function ParticipantDashboard({
     </form>
   )
 
-  return (
-    <div className="stack stack--lg" id="participant-dashboard">
-      <div className="console-header">
-        <div className="console-header__copy">
-          <h1 className="console-header__title">
-            {selectedSession ? selectedSession.title : 'Join a live session'}
-          </h1>
-          <p className="console-header__desc">
-            {selectedSession?.description
-              ? selectedSession.description
-              : 'Enter your workshop join code to follow tasks, share progress, and ask for help.'}
+  const renderJoinedSessionsList = () => {
+    if (sessions.length === 0) {
+      return (
+        <div className="empty-state">
+          <span className="empty-state__icon" aria-hidden="true">
+            <IconCodeBadge size={20} />
+          </span>
+          <p className="empty-state__title">No sessions joined yet</p>
+          <p className="empty-state__desc">
+            Enter the join code from your instructor to open your workshop
+            checklist.
           </p>
         </div>
+      )
+    }
 
-        {selectedSession && (
-          <div className="console-header__actions">
-            <StatusBadge
-              tone={
-                heartbeatError
-                  ? 'danger'
-                  : lastHeartbeatAt
-                    ? 'ready'
-                    : 'neutral'
+    return (
+      <div className="session-card-list" role="list">
+        {sessions.map((session) => {
+          const isSelected = selectedSession?.id === session.id
+          return (
+            <div
+              key={session.id}
+              role="listitem"
+              className={
+                isSelected
+                  ? 'session-card session-card--active'
+                  : 'session-card'
               }
-              dot
             >
-              {heartbeatError
-                ? 'Presence offline'
-                : lastHeartbeatAt
-                  ? `Active ${formatRelativeAge(lastHeartbeatAt, effectiveNowMs)}`
-                  : 'Connecting…'}
-            </StatusBadge>
-            <button
-              type="button"
-              id="participant-refresh-btn"
-              className="btn-text"
-              onClick={() => void poll.refresh()}
-              disabled={poll.isLoading || poll.isRefreshing}
-            >
-              <IconRefresh size={14} />
-              {poll.isRefreshing ? 'Syncing…' : 'Refresh'}
-            </button>
-          </div>
-        )}
-      </div>
+              <button
+                type="button"
+                className="session-card__select"
+                onClick={() => {
+                  onSelectSession(session.id)
+                  onSelectSection('tasks')
+                }}
+              >
+                <span className="session-card__icon" aria-hidden="true">
+                  <IconCodeBadge size={18} />
+                </span>
+                <span className="session-card__info">
+                  <span className="session-card__title">{session.title}</span>
+                  <span className="session-card__sub">
+                    {session.description?.trim() || 'Live technical workshop'}
+                  </span>
+                </span>
+              </button>
 
+              <div className="session-card__meta">
+                <span className="session-card__date">
+                  <IconCalendar size={14} />
+                  <span className="mono-text">
+                    {formatShortDateTime(session.expires_at)}
+                  </span>
+                </span>
+                <StatusBadge
+                  tone={session.status === 'active' ? 'live' : 'neutral'}
+                >
+                  {session.status === 'active' ? 'Live' : 'Ended'}
+                </StatusBadge>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    )
+  }
+
+  return (
+    <div className="stack stack--lg" id="participant-dashboard">
       {actionError && (
         <div className="callout callout--error" role="alert">
           {actionError}
@@ -587,7 +684,7 @@ export function ParticipantDashboard({
         </div>
       )}
 
-      {/* Calm permission banners when instructor requests or holds active access */}
+      {/* Always-visible permission request & active countdown banners */}
       {pendingGrants.map((grant, index) => (
         <section
           key={grant.id}
@@ -681,7 +778,7 @@ export function ParticipantDashboard({
             <button
               type="button"
               id={`revoke-grant-${grant.id}`}
-              className="btn-text btn-text--danger"
+              className="btn btn--danger btn--sm"
               disabled={busyKey === `revoke-${grant.id}`}
               onClick={() => void handleRevokePermission(grant.id)}
             >
@@ -690,38 +787,6 @@ export function ParticipantDashboard({
           </div>
         </section>
       ))}
-
-      {/* Prominent join card when not in a session; compact collapsible disclosure once joined */}
-      {!selectedSession ? (
-        <section className="panel" aria-labelledby="participant-join-heading">
-          <div className="panel__header">
-            <div>
-              <h2 id="participant-join-heading" className="panel__title">
-                Enter your join code
-              </h2>
-              <p className="panel__subtitle">
-                Ask your instructor for the active session code to begin.
-              </p>
-            </div>
-          </div>
-          {renderJoinForm(!hasPendingGrant)}
-        </section>
-      ) : (
-        <details className="disclosure-card">
-          <summary className="disclosure-card__summary">
-            <div className="disclosure-card__left">
-              <span className="disclosure-card__title">
-                Join another session
-              </span>
-              <span className="disclosure-card__meta">
-                Enter a new workshop join code
-              </span>
-            </div>
-            <IconChevronDown size={16} className="disclosure-card__chevron" />
-          </summary>
-          <div className="disclosure-card__body">{renderJoinForm(false)}</div>
-        </details>
-      )}
 
       {selectedSession && poll.error && !poll.notConnected && (
         <div className="callout callout--error" role="alert">
@@ -740,107 +805,447 @@ export function ParticipantDashboard({
         </div>
       )}
 
-      {!selectedSession ? (
-        <div className="empty-state">
-          <span className="empty-state__icon" aria-hidden="true">
-            <IconCodeBadge size={22} />
-          </span>
-          <p className="empty-state__title">No session joined yet</p>
-          <p className="empty-state__desc">
-            Enter a join code above to load your tasks, track progress, and
-            request help whenever you need it.
-          </p>
-        </div>
-      ) : poll.isLoading && !poll.data ? (
-        <div className="panel" role="status" aria-label="Loading tasks">
-          <div className="skeleton-stack">
-            <div className="skeleton-line skeleton-line--sm" />
-            <div className="skeleton-row" />
-            <div className="skeleton-row" />
-            <div className="skeleton-row" />
-          </div>
-        </div>
-      ) : (
+      {/* HOME SECTION */}
+      {activeSection === 'home' && (
         <>
-          <div className="dashboard-grid dashboard-grid--asymmetric">
-            <section
-              className="panel"
-              aria-labelledby="participant-tasks-heading"
-            >
-              <div className="panel__header">
-                <div>
-                  <h2 id="participant-tasks-heading" className="panel__title">
-                    Workshop tasks ({completedTasksCount}/{tasks.length} done)
-                  </h2>
-                  <p className="panel__subtitle">
-                    Ends{' '}
-                    <span className="mono-text">
-                      {formatShortDateTime(selectedSession.expires_at)}
-                    </span>{' '}
-                    · syncs every 4s
-                  </p>
-                </div>
-                {tasks.length > 0 && (
-                  <div className="participant-progress-pill">
-                    <div
-                      className="progress-bar progress-bar--sm"
-                      aria-hidden="true"
-                    >
-                      <div
-                        className="progress-bar__fill"
-                        style={{
-                          width: `${Math.round((completedTasksCount / tasks.length) * 100)}%`,
-                        }}
-                      />
-                    </div>
-                    <span className="progress-fraction tabular">
-                      {Math.round((completedTasksCount / tasks.length) * 100)}%
-                    </span>
-                  </div>
+          <section className="greeting-banner" aria-labelledby="greeting-heading">
+            <div className="greeting-banner__motif" aria-hidden="true" />
+            <div className="greeting-banner__content">
+              <h1 id="greeting-heading" className="greeting-banner__title">
+                {getTimeGreeting()}, {firstName}.
+              </h1>
+              <p className="greeting-banner__subtitle">
+                {selectedSession
+                  ? `Active workshop: "${selectedSession.title}" · ${completedTasksCount} of ${tasks.length} tasks done.`
+                  : 'Enter a workshop join code to follow tasks, take notes, and ask for help.'}
+              </p>
+              <div className="greeting-banner__actions">
+                {selectedSession ? (
+                  <button
+                    type="button"
+                    className={
+                      hasPendingGrant ? 'btn btn--subtle' : 'btn btn--primary'
+                    }
+                    onClick={() => onSelectSection('tasks')}
+                  >
+                    Open Tasks ({completedTasksCount}/{tasks.length})
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={
+                      hasPendingGrant ? 'btn btn--subtle' : 'btn btn--primary'
+                    }
+                    onClick={() => {
+                      document.getElementById('participant-join-code')?.focus()
+                    }}
+                  >
+                    Join a Session
+                  </button>
+                )}
+
+                {selectedSession && (
+                  <button
+                    type="button"
+                    className="btn btn--subtle"
+                    onClick={() => onSelectSection('help')}
+                  >
+                    Request Help
+                  </button>
                 )}
               </div>
+            </div>
+          </section>
 
-              {tasks.length === 0 ? (
-                <div className="empty-state">
-                  <span className="empty-state__icon" aria-hidden="true">
-                    <IconClipboard size={20} />
-                  </span>
-                  <p className="empty-state__title">No tasks published yet</p>
-                  <p className="empty-state__desc">
-                    Your instructor has not added steps yet. New tasks appear
-                    automatically.
+          <div className="kpi-strip" aria-label="Participant summary">
+            <button
+              type="button"
+              className="kpi-cell kpi-cell--interactive"
+              onClick={() => onSelectSection('sessions')}
+            >
+              <span className="kpi-cell__icon" aria-hidden="true">
+                <IconSessions size={16} />
+              </span>
+              <span className="kpi-cell__label">Joined Sessions</span>
+              <span className="kpi-cell__value tabular">{sessions.length}</span>
+              <span className="kpi-cell__sub">
+                {selectedSession?.status === 'active'
+                  ? '1 live selected'
+                  : 'Enter code to join'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="kpi-cell kpi-cell--interactive"
+              onClick={() => onSelectSection('tasks')}
+            >
+              <span className="kpi-cell__icon" aria-hidden="true">
+                <IconClipboard size={16} />
+              </span>
+              <span className="kpi-cell__label">Tasks Completed</span>
+              <span className="kpi-cell__value tabular">
+                {completedTasksCount}/{tasks.length}
+              </span>
+              <span className="kpi-cell__sub">
+                {tasks.length > 0
+                  ? `${Math.round((completedTasksCount / tasks.length) * 100)}% of checklist`
+                  : 'No tasks published yet'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="kpi-cell kpi-cell--interactive"
+              onClick={() => onSelectSection('help')}
+            >
+              <span className="kpi-cell__icon" aria-hidden="true">
+                <IconChatBubble size={16} />
+              </span>
+              <span className="kpi-cell__label">Help Requests</span>
+              <span
+                className={
+                  openHelpCount > 0
+                    ? 'kpi-cell__value kpi-cell__value--accent tabular'
+                    : 'kpi-cell__value tabular'
+                }
+              >
+                {openHelpCount}
+              </span>
+              <span className="kpi-cell__sub tabular">
+                {helpRequests.length} total in session
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="kpi-cell kpi-cell--interactive"
+              onClick={() => onSelectSection('audit')}
+            >
+              <span className="kpi-cell__icon" aria-hidden="true">
+                <IconShield size={16} />
+              </span>
+              <span className="kpi-cell__label">Active Permissions</span>
+              <span
+                className={
+                  activeApprovedGrants.length > 0
+                    ? 'kpi-cell__value kpi-cell__value--accent tabular'
+                    : 'kpi-cell__value tabular'
+                }
+              >
+                {activeApprovedGrants.length}
+              </span>
+              <span className="kpi-cell__sub">
+                {activeApprovedGrants.length > 0
+                  ? `${formatCountdown(activeApprovedGrants[0].expires_at, effectiveNowMs)} left`
+                  : 'Always revocable'}
+              </span>
+            </button>
+          </div>
+
+          <section className="panel" aria-labelledby="participant-join-heading">
+            <div className="panel__header">
+              <div>
+                <h2 id="participant-join-heading" className="panel__title">
+                  Join a Live Session
+                </h2>
+                <p className="panel__subtitle">
+                  Ask your instructor for the active session code to begin.
+                </p>
+              </div>
+            </div>
+            {renderJoinForm(!selectedSession && !hasPendingGrant)}
+          </section>
+
+          {sessions.length > 0 && (
+            <section className="panel" aria-labelledby="joined-sessions-heading">
+              <div className="panel__header">
+                <div>
+                  <h2 id="joined-sessions-heading" className="panel__title">
+                    Your Sessions ({sessions.length})
+                  </h2>
+                  <p className="panel__subtitle">
+                    Select a session to open its task checklist and notes.
                   </p>
                 </div>
-              ) : (
-                <div className="stack">
+              </div>
+              {renderJoinedSessionsList()}
+            </section>
+          )}
+        </>
+      )}
+
+      {/* SESSIONS SECTION */}
+      {activeSection === 'sessions' && (
+        <div className="stack stack--lg">
+          <div className="console-header">
+            <div className="console-header__copy">
+              <h1 className="console-header__title">Joined Sessions</h1>
+              <p className="console-header__desc">
+                Join another live workshop with a code or switch between active
+                sessions.
+              </p>
+            </div>
+          </div>
+
+          <section className="panel" aria-labelledby="sessions-join-heading">
+            <div className="panel__header">
+              <div>
+                <h2 id="sessions-join-heading" className="panel__title">
+                  Enter a join code
+                </h2>
+                <p className="panel__subtitle">
+                  Paste the code provided by your instructor.
+                </p>
+              </div>
+            </div>
+            {renderJoinForm(!hasPendingGrant)}
+          </section>
+
+          <section className="panel" aria-labelledby="sessions-list-heading">
+            <div className="panel__header">
+              <div>
+                <h2 id="sessions-list-heading" className="panel__title">
+                  Workshops ({sessions.length})
+                </h2>
+              </div>
+            </div>
+            {renderJoinedSessionsList()}
+          </section>
+        </div>
+      )}
+
+      {/* TASKS VIEW (Checklist + Notes/Snippet + Request Help — inspired by reference bottom-left) */}
+      {activeSection === 'tasks' && (
+        <>
+          <div className="console-header">
+            <div className="console-header__copy">
+              <h1 className="console-header__title">
+                {selectedSession ? selectedSession.title : 'Workshop Tasks'}
+              </h1>
+              <p className="console-header__desc">
+                {selectedSession?.description?.trim()
+                  ? selectedSession.description
+                  : 'Check off steps as you complete them and save notes or code snippets for your instructor.'}
+              </p>
+            </div>
+
+            {selectedSession && (
+              <div className="console-header__actions">
+                <StatusBadge
+                  tone={
+                    heartbeatError
+                      ? 'danger'
+                      : lastHeartbeatAt
+                        ? 'ready'
+                        : 'neutral'
+                  }
+                  dot
+                >
+                  {heartbeatError
+                    ? 'Presence offline'
+                    : lastHeartbeatAt
+                      ? `Active ${formatRelativeAge(lastHeartbeatAt, effectiveNowMs)}`
+                      : 'Connecting…'}
+                </StatusBadge>
+                <button
+                  type="button"
+                  id="participant-refresh-btn"
+                  className="btn-text"
+                  onClick={() => void poll.refresh()}
+                  disabled={poll.isLoading || poll.isRefreshing}
+                >
+                  <IconRefresh size={14} />
+                  {poll.isRefreshing ? 'Syncing…' : 'Refresh'}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {!selectedSession ? (
+            <section className="panel">
+              <div className="empty-state">
+                <span className="empty-state__icon" aria-hidden="true">
+                  <IconCodeBadge size={22} />
+                </span>
+                <p className="empty-state__title">No session joined yet</p>
+                <p className="empty-state__desc">
+                  Join a workshop first to load your interactive task checklist
+                  and notes workspace.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn--primary btn--sm"
+                  onClick={() => onSelectSection('sessions')}
+                >
+                  Enter join code
+                </button>
+              </div>
+            </section>
+          ) : poll.isLoading && !poll.data ? (
+            <div className="panel" role="status" aria-label="Loading tasks">
+              <div className="skeleton-stack">
+                <div className="skeleton-line skeleton-line--sm" />
+                <div className="skeleton-row" />
+                <div className="skeleton-row" />
+                <div className="skeleton-row" />
+              </div>
+            </div>
+          ) : tasks.length === 0 ? (
+            <section className="panel">
+              <div className="empty-state">
+                <span className="empty-state__icon" aria-hidden="true">
+                  <IconClipboard size={22} />
+                </span>
+                <p className="empty-state__title">No tasks published yet</p>
+                <p className="empty-state__desc">
+                  Your instructor has not added tasks yet. New steps appear here
+                  automatically every 4 seconds.
+                </p>
+              </div>
+            </section>
+          ) : (
+            <div className="task-workspace-grid">
+              {/* Left column: Checklist */}
+              <section
+                className="panel"
+                aria-labelledby="participant-tasks-heading"
+              >
+                <div className="panel__header panel__header--row">
+                  <div className="panel__header-copy">
+                    <h2
+                      id="participant-tasks-heading"
+                      className="panel__title"
+                    >
+                      Checklist ({completedTasksCount}/{tasks.length})
+                    </h2>
+                    <p className="panel__subtitle">
+                      Select a step to update status or edit notes.
+                    </p>
+                  </div>
+                  <span className="progress-fraction tabular">
+                    {Math.round((completedTasksCount / tasks.length) * 100)}%
+                  </span>
+                </div>
+
+                <div className="progress-bar" aria-hidden="true">
+                  <div
+                    className="progress-bar__fill"
+                    style={{
+                      width: `${Math.round((completedTasksCount / tasks.length) * 100)}%`,
+                    }}
+                  />
+                </div>
+
+                <div className="task-checklist" role="list">
                   {tasks.map((task, idx) => {
                     const row = ownProgressByTaskId[task.id]
-                    const currentStatus: TaskProgressStatus =
+                    const status: TaskProgressStatus =
                       row?.status ?? 'not_started'
-                    const currentNote =
-                      noteDrafts[task.id] !== undefined
-                        ? noteDrafts[task.id]
-                        : (row?.note ?? '')
-                    const noteDirty =
-                      noteDrafts[task.id] !== undefined &&
-                      noteDrafts[task.id] !== (row?.note ?? '')
+                    const isSelected = activeTask?.id === task.id
                     const isSaving = busyKey === `progress-${task.id}`
 
                     return (
-                      <article
+                      <div
                         key={task.id}
+                        role="listitem"
                         className={
-                          currentStatus === 'stuck'
-                            ? 'row-item row-item--attention'
-                            : 'row-item'
+                          isSelected
+                            ? 'checklist-row checklist-row--selected'
+                            : 'checklist-row'
                         }
                       >
-                        <div className="row-item__top">
-                          <div className="snapshot-item__title-wrap">
+                        <button
+                          type="button"
+                          className="checklist-row__check"
+                          aria-label={
+                            status === 'done'
+                              ? `Mark "${task.title}" in progress`
+                              : `Mark "${task.title}" done`
+                          }
+                          disabled={isSaving}
+                          onClick={() =>
+                            void handleProgressUpdate(
+                              task.id,
+                              status === 'done' ? 'in_progress' : 'done',
+                            )
+                          }
+                        >
+                          {status === 'done' ? (
+                            <IconCheckCircle
+                              size={20}
+                              className="checklist-icon--done"
+                            />
+                          ) : (
+                            <IconCircle
+                              size={20}
+                              className={
+                                status === 'stuck' || status === 'in_progress'
+                                  ? 'checklist-icon--active'
+                                  : 'checklist-icon--idle'
+                              }
+                            />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          className="checklist-row__body"
+                          onClick={() => setSelectedTaskId(task.id)}
+                        >
+                          <span className="checklist-row__title">
                             <span className="step-num-inline tabular">
                               {String(idx + 1).padStart(2, '0')}
-                            </span>
-                            <h3 className="row-item__title">{task.title}</h3>
+                            </span>{' '}
+                            {task.title}
+                          </span>
+                          <span className="checklist-row__meta">
+                            {status === 'done'
+                              ? 'Done'
+                              : status === 'in_progress'
+                                ? 'In progress'
+                                : status === 'stuck'
+                                  ? 'Stuck · needs help'
+                                  : 'Not started'}
+                            {row?.note?.trim() ? ' · Note saved' : ''}
+                          </span>
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              </section>
+
+              {/* Right column: Active task instructions + Notes / Code Snippet editor */}
+              {activeTask && (
+                <section
+                  className="panel task-editor-panel"
+                  aria-labelledby="active-task-heading"
+                >
+                  {(() => {
+                    const row = ownProgressByTaskId[activeTask.id]
+                    const currentStatus: TaskProgressStatus =
+                      row?.status ?? 'not_started'
+                    const currentNote =
+                      noteDrafts[activeTask.id] !== undefined
+                        ? noteDrafts[activeTask.id]
+                        : (row?.note ?? '')
+                    const noteDirty =
+                      noteDrafts[activeTask.id] !== undefined &&
+                      noteDrafts[activeTask.id] !== (row?.note ?? '')
+                    const isSaving = busyKey === `progress-${activeTask.id}`
+
+                    return (
+                      <>
+                        <div className="panel__header">
+                          <div>
+                            <p className="eyebrow">Selected Task</p>
+                            <h2
+                              id="active-task-heading"
+                              className="panel__title"
+                            >
+                              {activeTask.title}
+                            </h2>
                           </div>
                           {row && (
                             <span className="timestamp-text mono-text">
@@ -849,63 +1254,73 @@ export function ParticipantDashboard({
                           )}
                         </div>
 
-                        {task.instructions && (
-                          <p className="row-item__body">{task.instructions}</p>
+                        {activeTask.instructions && (
+                          <div className="task-instructions-box">
+                            <p>{activeTask.instructions}</p>
+                          </div>
                         )}
 
-                        <div
-                          className="status-selector"
-                          role="group"
-                          aria-label={`Progress status for ${task.title}`}
-                        >
-                          {PROGRESS_OPTIONS.map((opt) => (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              disabled={isSaving}
-                              className={
-                                currentStatus === opt.value
-                                  ? `status-option status-option--active-${opt.value}`
-                                  : 'status-option'
-                              }
-                              onClick={() =>
-                                void handleProgressUpdate(task.id, opt.value)
-                              }
-                            >
-                              {opt.label}
-                            </button>
-                          ))}
+                        <div className="field">
+                          <label>Step status</label>
+                          <div
+                            className="status-selector"
+                            role="group"
+                            aria-label={`Progress status for ${activeTask.title}`}
+                          >
+                            {PROGRESS_OPTIONS.map((opt) => (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                disabled={isSaving}
+                                className={
+                                  currentStatus === opt.value
+                                    ? `status-option status-option--active-${opt.value}`
+                                    : 'status-option'
+                                }
+                                onClick={() =>
+                                  void handleProgressUpdate(
+                                    activeTask.id,
+                                    opt.value,
+                                  )
+                                }
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
                         </div>
 
-                        <div className="note-row">
-                          <label
-                            htmlFor={`task-note-${task.id}`}
-                            className="sr-only"
-                          >
-                            Progress note for {task.title}
+                        <div className="field">
+                          <label htmlFor={`task-note-${activeTask.id}`}>
+                            <span>Notes &amp; code snippet</span>
+                            <span className="field__optional">
+                              Shared only if you approve read-only access
+                            </span>
                           </label>
-                          <input
-                            id={`task-note-${task.id}`}
-                            type="text"
-                            className="input"
-                            placeholder="Add a note or error output for your instructor"
+                          <textarea
+                            id={`task-note-${activeTask.id}`}
+                            className="textarea snippet-editor"
+                            placeholder="Paste a command, error output, or code snippet for this step…"
                             value={currentNote}
                             onChange={(e) =>
                               setNoteDrafts((prev) => ({
                                 ...prev,
-                                [task.id]: e.target.value,
+                                [activeTask.id]: e.target.value,
                               }))
                             }
                             maxLength={2000}
                             disabled={isSaving}
                           />
+                        </div>
+
+                        <div className="task-editor-panel__actions">
                           <button
                             type="button"
-                            className="btn btn--subtle btn--sm note-row__save"
+                            className="btn btn--subtle btn--sm"
                             disabled={isSaving || !noteDirty}
                             onClick={() =>
                               void handleProgressUpdate(
-                                task.id,
+                                activeTask.id,
                                 currentStatus,
                                 currentNote,
                               )
@@ -913,47 +1328,74 @@ export function ParticipantDashboard({
                           >
                             {isSaving ? 'Saving…' : 'Save note'}
                           </button>
+
+                          <button
+                            type="button"
+                            className={
+                              !hasPendingGrant
+                                ? 'btn btn--subtle btn--sm task-editor-panel__help-btn'
+                                : 'btn btn--subtle btn--sm'
+                            }
+                            disabled={selectedSession.status !== 'active'}
+                            onClick={() => jumpToHelpForTask(activeTask.id)}
+                          >
+                            <IconChatBubble size={15} />
+                            Ask about this step
+                          </button>
                         </div>
-                      </article>
+                      </>
                     )
-                  })}
-                </div>
+                  })()}
+                </section>
               )}
-            </section>
+            </div>
+          )}
+        </>
+      )}
 
-            <section
-              id="participant-help-section"
-              className={
-                mobileHelpOpen
-                  ? 'panel panel--collapsible-mobile panel--mobile-open'
-                  : 'panel panel--collapsible-mobile'
-              }
-              aria-labelledby="participant-help-heading"
-            >
-              <div className="panel__header panel__header--nowrap">
-                <div className="panel__header-copy">
-                  <h2 id="participant-help-heading" className="panel__title">
-                    Ask for help
-                  </h2>
-                  <p className="panel__subtitle">
-                    Queue a quiet request without interrupting the room.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="mobile-collapse-toggle"
-                  aria-expanded={mobileHelpOpen}
-                  onClick={() => setMobileHelpOpen((prev) => !prev)}
-                >
-                  <span>{mobileHelpOpen ? 'Hide' : 'Open'}</span>
-                  <IconChevronDown
-                    size={15}
-                    className={mobileHelpOpen ? 'chev chev--open' : 'chev'}
-                  />
-                </button>
+      {/* HELP QUEUE SECTION */}
+      {activeSection === 'help' && (
+        <div className="stack stack--lg">
+          <div className="console-header">
+            <div className="console-header__copy">
+              <h1 className="console-header__title">Request Help</h1>
+              <p className="console-header__desc">
+                Queue a quiet request without interrupting the rest of the room.
+              </p>
+            </div>
+          </div>
+
+          {!selectedSession ? (
+            <section className="panel">
+              <div className="empty-state">
+                <span className="empty-state__icon" aria-hidden="true">
+                  <IconChatBubble size={20} />
+                </span>
+                <p className="empty-state__title">No session joined yet</p>
+                <p className="empty-state__desc">
+                  Join a workshop session first to request help from your
+                  instructor.
+                </p>
               </div>
+            </section>
+          ) : (
+            <div className="dashboard-grid dashboard-grid--two">
+              <section
+                id="participant-help-section"
+                className="panel"
+                aria-labelledby="participant-help-heading"
+              >
+                <div className="panel__header">
+                  <div>
+                    <h2 id="participant-help-heading" className="panel__title">
+                      Ask your instructor
+                    </h2>
+                    <p className="panel__subtitle">
+                      Tie your question to a specific step for faster support.
+                    </p>
+                  </div>
+                </div>
 
-              <div className="panel__collapsible-body">
                 <form
                   className="stack"
                   onSubmit={handleRequestHelp}
@@ -1037,21 +1479,37 @@ export function ParticipantDashboard({
                         isSubmittingHelp || selectedSession.status !== 'active'
                       }
                     >
-                      {isSubmittingHelp ? 'Sending…' : 'Send help request'}
+                      {isSubmittingHelp ? 'Sending…' : 'Send Help Request'}
                     </button>
                   </div>
                 </form>
+              </section>
 
-                <div className="stack stack--sm">
-                  <h3 className="subpanel-heading">
-                    Your requests ({helpRequests.length})
-                  </h3>
-                  {helpRequests.length === 0 ? (
-                    <p className="muted-copy">
-                      No help requests sent in this session.
+              <section className="panel" aria-labelledby="your-requests-heading">
+                <div className="panel__header">
+                  <div>
+                    <h2 id="your-requests-heading" className="panel__title">
+                      Your requests ({helpRequests.length})
+                    </h2>
+                    <p className="panel__subtitle">
+                      Live status updates as your instructor responds.
                     </p>
-                  ) : (
-                    helpRequests.map((hr) => (
+                  </div>
+                </div>
+
+                {helpRequests.length === 0 ? (
+                  <div className="empty-state">
+                    <span className="empty-state__icon" aria-hidden="true">
+                      <IconChatBubble size={20} />
+                    </span>
+                    <p className="empty-state__title">No help requests yet</p>
+                    <p className="empty-state__desc">
+                      Submitted requests appear here until marked resolved.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="stack stack--sm">
+                    {helpRequests.map((hr) => (
                       <div
                         key={hr.id}
                         className={
@@ -1099,11 +1557,26 @@ export function ParticipantDashboard({
                           </div>
                         )}
                       </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </section>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* AUDIT / PERMISSION HISTORY SECTION */}
+      {activeSection === 'audit' && (
+        <div className="stack stack--lg">
+          <div className="console-header">
+            <div className="console-header__copy">
+              <h1 className="console-header__title">Permissions &amp; Audit</h1>
+              <p className="console-header__desc">
+                Review every instructor access request, expiry countdown, and
+                revocation in this session.
+              </p>
+            </div>
           </div>
 
           <section
@@ -1116,11 +1589,11 @@ export function ParticipantDashboard({
                   id="participant-permissions-heading"
                   className="panel__title"
                 >
-                  Permission history ({grants.length})
+                  Permission History ({grants.length})
                 </h2>
                 <p className="panel__subtitle">
-                  Every request, approval, and revocation in this session is
-                  logged automatically.
+                  Every request, approval, and revocation is logged
+                  automatically.
                 </p>
               </div>
             </div>
@@ -1133,7 +1606,7 @@ export function ParticipantDashboard({
                 <p className="empty-state__title">No permission requests yet</p>
                 <p className="empty-state__desc">
                   If your instructor requests read-only access to help, you can
-                  approve or decline it here.
+                  approve, decline, or revoke it here.
                 </p>
               </div>
             ) : (
@@ -1201,7 +1674,7 @@ export function ParticipantDashboard({
                               <div className="cell-actions">
                                 <button
                                   type="button"
-                                  className="btn-text btn-text--amber"
+                                  className="btn-text btn-text--accent"
                                   disabled={busyKey === `decide-${grant.id}`}
                                   onClick={() =>
                                     void handleDecidePermission(
@@ -1249,46 +1722,13 @@ export function ParticipantDashboard({
               </div>
             )}
           </section>
-        </>
+
+          <WorkspaceBoundaryPanel
+            role="participant"
+            permissionState={boundaryPermissionState}
+          />
+        </div>
       )}
-
-      <WorkspaceBoundaryPanel
-        role="participant"
-        permissionState={boundaryPermissionState}
-      />
-
-      <div className="mobile-sticky-bar">
-        <button
-          type="button"
-          className="btn btn--primary btn--lg"
-          onClick={() => {
-            if (selectedSession) {
-              setMobileHelpOpen(true)
-              window.requestAnimationFrame(() => {
-                const el = document.getElementById('help-message-input')
-                el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                el?.focus()
-              })
-            } else {
-              const el = document.getElementById('participant-join-code')
-              el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-              el?.focus()
-            }
-          }}
-        >
-          {selectedSession ? (
-            <>
-              <IconChatBubble size={16} />
-              Ask for help
-            </>
-          ) : (
-            <>
-              <IconCodeBadge size={17} />
-              Enter join code
-            </>
-          )}
-        </button>
-      </div>
     </div>
   )
 }

@@ -1,4 +1,12 @@
-import { BrandLogoMark, IconClock, IconLock, IconShield } from './Icons'
+import {
+  BrandLogoMark,
+  IconChatBubble,
+  IconClock,
+  IconHome,
+  IconLock,
+  IconSessions,
+  IconShield,
+} from './Icons'
 
 interface WindowParticipant {
   name: string
@@ -13,7 +21,7 @@ interface WindowParticipant {
 
 const PARTICIPANTS: readonly WindowParticipant[] = [
   {
-    name: 'Adaeze O.',
+    name: 'Adaeze Okonkwo',
     initials: 'AO',
     online: true,
     completed: 5,
@@ -22,7 +30,7 @@ const PARTICIPANTS: readonly WindowParticipant[] = [
     note: 'All endpoints passing curl checks',
   },
   {
-    name: 'Tunde B.',
+    name: 'Tunde Bakare',
     initials: 'TB',
     online: true,
     completed: 3,
@@ -32,7 +40,7 @@ const PARTICIPANTS: readonly WindowParticipant[] = [
     helpActive: true,
   },
   {
-    name: 'Kemi A.',
+    name: 'Kemi Adeyemi',
     initials: 'KA',
     online: true,
     completed: 4,
@@ -41,16 +49,16 @@ const PARTICIPANTS: readonly WindowParticipant[] = [
     note: 'Testing validation rules on step 4',
   },
   {
-    name: 'Chidi E.',
+    name: 'Chidi Eze',
     initials: 'CE',
     online: true,
     completed: 2,
     total: 5,
     statusLabel: 'In progress',
-    note: 'Setting up /users route handler',
+    note: 'Configuring /users route handler',
   },
   {
-    name: 'Ngozi I.',
+    name: 'Ngozi Ibe',
     initials: 'NI',
     online: false,
     completed: 4,
@@ -63,19 +71,18 @@ const PARTICIPANTS: readonly WindowParticipant[] = [
 const FEATURED_PARTICIPANT = PARTICIPANTS[1]
 
 /**
- * Realistic BridgeLab session window showing the actual product structure:
- * desktop renders browser chrome, session sidebar, aligned participant table
- * with a highlighted help request row, and an active read-only permission card.
- * Mobile (375px) renders a focused view: one highlighted participant row and
- * the permission card without squeezing the full dashboard.
+ * Realistic BridgeLab sidebar dashboard miniature matching the actual product
+ * layout and Charcoal + Electric Lime design system. Desktop displays browser
+ * chrome, left sidebar navigation, aligned participant progress rows, and an
+ * active read-only permission countdown bar. Mobile (375px) displays a clean
+ * simplified snapshot without squeezing desktop columns.
  */
 export function InstructorBoardPreview() {
   return (
     <figure
       className="product-window"
-      aria-label="BridgeLab live workshop view showing participant progress, a highlighted help request from Tunde B., and a timed read-only permission card"
+      aria-label="BridgeLab live workshop dashboard showing sidebar navigation, participant progress rows, a help request from Tunde Bakare, and a timed read-only permission bar"
     >
-      {/* Browser chrome bar */}
       <div className="product-window__chrome" aria-hidden="true">
         <div className="product-window__dots">
           <span />
@@ -91,7 +98,7 @@ export function InstructorBoardPreview() {
         <div className="product-window__chrome-spacer" />
       </div>
 
-      {/* Desktop full workspace view */}
+      {/* Desktop realistic sidebar dashboard miniature */}
       <div className="product-window__body product-window__body--desktop">
         <aside className="pw-sidebar" aria-hidden="true">
           <div className="pw-sidebar__brand">
@@ -99,15 +106,29 @@ export function InstructorBoardPreview() {
             <span>BridgeLab</span>
           </div>
 
-          <div className="pw-segmented">
-            <span className="pw-segmented__item pw-segmented__item--active">
-              Instructor
-            </span>
-            <span className="pw-segmented__item">Participant</span>
+          <div className="pw-nav-group">
+            <div className="pw-nav-link pw-nav-link--active">
+              <IconHome size={14} className="pw-nav-link__icon" />
+              <span>Home</span>
+            </div>
+            <div className="pw-nav-link">
+              <IconSessions size={14} className="pw-nav-link__icon" />
+              <span>Sessions</span>
+              <span className="pw-nav-link__count tabular">3</span>
+            </div>
+            <div className="pw-nav-link">
+              <IconChatBubble size={14} className="pw-nav-link__icon" />
+              <span>Help Queue</span>
+              <span className="pw-count-accent tabular">1</span>
+            </div>
+            <div className="pw-nav-link">
+              <IconShield size={14} className="pw-nav-link__icon" />
+              <span>Audit</span>
+            </div>
           </div>
 
-          <div className="pw-nav-group">
-            <span className="pw-nav-group__label">Sessions</span>
+          <div className="pw-nav-group pw-nav-group--bottom">
+            <span className="pw-nav-group__label">Active rooms</span>
             <div className="pw-nav-item pw-nav-item--active">
               <span className="pw-nav-item__title">Python REST API Lab</span>
               <span className="pw-nav-item__meta mono-text">K7M4-Q9PX</span>
@@ -116,26 +137,11 @@ export function InstructorBoardPreview() {
               <span className="pw-nav-item__title">PostgreSQL RLS Basics</span>
               <span className="pw-nav-item__meta">Ended · Tue</span>
             </div>
-            <div className="pw-nav-item">
-              <span className="pw-nav-item__title">Git &amp; PR Workflows</span>
-              <span className="pw-nav-item__meta">Ended · Mon</span>
-            </div>
           </div>
 
-          <div className="pw-nav-group pw-nav-group--bottom">
-            <span className="pw-nav-group__label">Room views</span>
-            <div className="pw-subnav-item pw-subnav-item--active">
-              <span>Class progress</span>
-              <span className="tabular">5</span>
-            </div>
-            <div className="pw-subnav-item">
-              <span>Help queue</span>
-              <span className="pw-count-amber tabular">1</span>
-            </div>
-            <div className="pw-subnav-item">
-              <span>Permissions</span>
-              <span className="tabular">1</span>
-            </div>
+          <div className="pw-sidebar-foot">
+            <span className="pw-sidebar-foot__title">Build. Learn.</span>
+            <span className="pw-sidebar-foot__sub">With BridgeLab.</span>
           </div>
         </aside>
 
@@ -144,14 +150,12 @@ export function InstructorBoardPreview() {
             <div className="pw-header__title-group">
               <div className="pw-header__title-row">
                 <span className="pw-header__title">Python REST API Lab</span>
-                <span className="pw-live-indicator">
-                  <span className="presence-dot" aria-hidden="true" />
-                  4 of 5 active
-                </span>
+                <span className="pw-live-pill">Live</span>
+                <span className="pw-live-indicator">4 of 5 active</span>
               </div>
               <span className="pw-header__sub">
-                Join code <span className="mono-text pw-code">K7M4-Q9PX</span> ·
-                5 workshop tasks
+                Join code <span className="mono-text pw-code">K7M4-Q9PX</span>{' '}
+                · 5 published tasks
               </span>
             </div>
             <span className="pw-header__cta" aria-hidden="true">
@@ -187,7 +191,7 @@ export function InstructorBoardPreview() {
                     <span
                       className={
                         person.helpActive
-                          ? 'pw-avatar pw-avatar--amber'
+                          ? 'pw-avatar pw-avatar--accent'
                           : 'pw-avatar'
                       }
                       aria-hidden="true"
@@ -220,7 +224,7 @@ export function InstructorBoardPreview() {
                     <span
                       className={
                         person.helpActive
-                          ? 'pw-status pw-status--amber'
+                          ? 'pw-status pw-status--accent'
                           : person.completed === person.total
                             ? 'pw-status pw-status--done'
                             : 'pw-status'
@@ -248,10 +252,10 @@ export function InstructorBoardPreview() {
               </span>
               <div className="pw-permission-card__copy">
                 <span className="pw-permission-card__title">
-                  Read-only access active · Tunde B.
+                  Read-only access active · Tunde Bakare
                 </span>
                 <span className="pw-permission-card__sub">
-                  Viewing task statuses and notes · Approved{' '}
+                  Task statuses &amp; notes only · Approved{' '}
                   <span className="mono-text">10:42</span> · Revocable anytime
                 </span>
               </div>
@@ -261,36 +265,40 @@ export function InstructorBoardPreview() {
                 <IconClock size={13} />
                 13:48 left
               </span>
+              <span className="pw-revoke-text">Revoke</span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Deliberate mobile-only simplified product visual (375px) */}
+      {/* Simplified mobile hero visual (375px) */}
       <div className="product-window__body product-window__body--mobile">
         <div className="pw-mobile-head">
           <div>
             <div className="pw-header__title">Python REST API Lab</div>
             <div className="pw-header__sub">
-              Code <span className="mono-text pw-code">K7M4-Q9PX</span> · 4 of 5 active
+              Code <span className="mono-text pw-code">K7M4-Q9PX</span> · 4 of 5
+              active
             </div>
           </div>
-          <span className="presence-dot" aria-hidden="true" />
+          <span className="pw-live-pill">Live</span>
         </div>
 
         <div className="pw-mobile-row">
           <div className="pw-mobile-row__top">
             <div className="pw-cell-person">
-              <span className="pw-avatar pw-avatar--amber" aria-hidden="true">
+              <span className="pw-avatar pw-avatar--accent" aria-hidden="true">
                 {FEATURED_PARTICIPANT.initials}
                 <span className="pw-avatar__dot" />
               </span>
               <div>
-                <div className="pw-person-name">{FEATURED_PARTICIPANT.name}</div>
+                <div className="pw-person-name">
+                  {FEATURED_PARTICIPANT.name}
+                </div>
                 <div className="pw-mobile-row__step">Step 4 of 5</div>
               </div>
             </div>
-            <span className="pw-status pw-status--amber">
+            <span className="pw-status pw-status--accent">
               {FEATURED_PARTICIPANT.statusLabel}
             </span>
           </div>
@@ -315,7 +323,7 @@ export function InstructorBoardPreview() {
                 Read-only access active
               </span>
               <span className="pw-permission-card__sub">
-                Task progress &amp; notes only · Tunde can revoke anytime
+                Task progress &amp; notes only · Revocable anytime
               </span>
             </div>
           </div>

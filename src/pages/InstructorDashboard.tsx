@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
+  IconCalendar,
   IconChatBubble,
   IconChevronDown,
   IconClipboard,
   IconClock,
+  IconCodeBadge,
   IconCopy,
   IconPlus,
   IconRefresh,
+  IconSessions,
   IconShield,
   IconUsers,
 } from '../components/Icons'
@@ -25,6 +28,7 @@ import {
   formatClockTime,
   formatCountdown,
   formatRelativeAge,
+  formatShortDateTime,
   formatUserLabel,
   isPresenceOnline,
   shortId,
@@ -60,14 +64,19 @@ import type {
   WorkspacePermissionState,
 } from '../workspace/types'
 import { WorkspaceBoundaryPanel } from '../workspace/WorkspaceBoundaryPanel'
+import type { AppNavSection, DashboardNavBadges } from './ProtectedAppShell'
 
 interface InstructorDashboardProps {
   currentUserId: string
+  currentUserName: string
   currentUserEmail: string | null
   sessions: readonly PublicSession[]
   selectedSession: PublicSession | null
+  activeSection: AppNavSection
+  onSelectSection: (section: AppNavSection) => void
   onSelectSession: (sessionId: string) => void
   onSessionsChanged: () => Promise<void>
+  onBadgeSummary: (badges: DashboardNavBadges) => void
   oneTimeJoinCode: string | null
   onStoreJoinCode: (sessionId: string, code: string) => void
   onDismissJoinCode: (sessionId: string) => void
@@ -83,7 +92,18 @@ interface InstructorSessionBundle {
   profiles: ProfileRow[]
 }
 
-type InstructorTab = 'overview' | 'help' | 'permissions'
+function getTimeGreeting(): string {
+  const hour = new Date().getHours()
+  if (hour < 12) return 'Good morning'
+  if (hour < 18) return 'Good afternoon'
+  return 'Good evening'
+}
+
+function getFirstName(fullName: string): string {
+  const trimmed = fullName.trim()
+  if (!trimmed) return 'there'
+  return trimmed.split(/\s+/)[0] ?? trimmed
+}
 
 function helpStatusTone(status: HelpRequestRow['status']): BadgeTone {
   switch (status) {
@@ -142,16 +162,19 @@ function formatGrantScope(scope: string): string {
 
 export function InstructorDashboard({
   currentUserId,
+  currentUserName,
   currentUserEmail,
   sessions,
   selectedSession,
+  activeSection,
+  onSelectSection,
   onSelectSession,
   onSessionsChanged,
+  onBadgeSummary,
   oneTimeJoinCode,
   onStoreJoinCode,
   onDismissJoinCode,
 }: InstructorDashboardProps) {
-  const [activeTab, setActiveTab] = useState<InstructorTab>('overview')
   const [showCreateForm, setShowCreateForm] = useState(false)
   const [newTitle, setNewTitle] = useState('')
   const [newDescription, setNewDescription] = useState('')
@@ -166,7 +189,6 @@ export function InstructorDashboard({
   const [expandedParticipants, setExpandedParticipants] = useState<
     Record<string, boolean>
   >({})
-  const [mobileTasksOpen, setMobileTasksOpen] = useState(false)
 
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionSuccess, setActionSuccess] = useState<string | null>(null)
@@ -397,6 +419,11 @@ export function InstructorDashboard({
     return map
   }, [grants])
 
+  const activeSessionsCount = useMemo(
+    () => sessions.filter((s) => s.status === 'active').length,
+    [sessions],
+  )
+
   const onlineParticipantsCount = useMemo(
     () =>
       participants.filter((p) =>
@@ -404,23 +431,34 @@ export function InstructorDashboard({
       ).length,
     [effectiveNowMs, participants],
   )
+
   const openHelpCount = useMemo(
     () => helpRequests.filter((h) => h.status === 'open').length,
     [helpRequests],
   )
+
   const claimedHelpCount = useMemo(
     () => helpRequests.filter((h) => h.status === 'claimed').length,
     [helpRequests],
   )
+
   const activeGrants = useMemo(
     () =>
       grants.filter((g) => isPermissionGrantCurrentlyActive(g, effectiveNowMs)),
     [effectiveNowMs, grants],
   )
+
   const pendingGrantsCount = useMemo(
     () => grants.filter((g) => g.status === 'requested').length,
     [grants],
   )
+
+  useEffect(() => {
+    onBadgeSummary({
+      openHelpCount,
+      pendingGrantsCount: pendingGrantsCount + activeGrants.length,
+    })
+  }, [activeGrants.length, onBadgeSummary, openHelpCount, pendingGrantsCount])
 
   const resolvedInspectedGrantId = useMemo(() => {
     if (inspectedGrantId) return inspectedGrantId
@@ -647,70 +685,314 @@ export function InstructorDashboard({
     }))
   }
 
-  const createFormVisible = showCreateForm || sessions.length === 0
+  const firstName = getFirstName(currentUserName)
+  const createFormVisible =
+    showCreateForm || (sessions.length === 0 && activeSection === 'sessions')
 
-  return (
-    <div className="stack stack--lg" id="instructor-dashboard">
-      <div className="console-header">
-        <div className="console-header__copy">
-          <h1 className="console-header__title">
-            {selectedSession ? selectedSession.title : 'Live sessions'}
-          </h1>
-          <p className="console-header__desc">
-            {selectedSession?.description
-              ? selectedSession.description
-              : 'Create a workshop session, publish tasks, follow learner progress, and request timed read-only help.'}
+  const renderCreateSessionPanel = () => (
+    <section
+      className="panel"
+      aria-labelledby="instructor-create-session-heading"
+    >
+      <div className="panel__header">
+        <div>
+          <h2
+            id="instructor-create-session-heading"
+            className="panel__title"
+          >
+            Start a live session
+          </h2>
+          <p className="panel__subtitle">
+            Generates a single-use join code active for 8 hours.
           </p>
         </div>
+        {sessions.length > 0 && (
+          <button
+            type="button"
+            className="btn-text"
+            onClick={() => setShowCreateForm(false)}
+          >
+            Close
+          </button>
+        )}
+      </div>
 
-        <div className="console-header__actions">
-          {selectedSession && (
+      <form
+        className="stack"
+        onSubmit={handleCreateSession}
+        noValidate
+        id="create-session-form"
+      >
+        <div className="dashboard-grid dashboard-grid--two">
+          <div className="field">
+            <label htmlFor="new-session-title">Session title</label>
+            <input
+              id="new-session-title"
+              type="text"
+              className={sessionTitleError ? 'input input--error' : 'input'}
+              placeholder="e.g. Cloud Fundamentals with AWS"
+              value={newTitle}
+              onChange={(e) => {
+                setNewTitle(e.target.value)
+                if (sessionTitleError) setSessionTitleError(null)
+              }}
+              aria-invalid={Boolean(sessionTitleError)}
+              aria-describedby={
+                sessionTitleError
+                  ? 'new-session-title-error'
+                  : 'new-session-title-help'
+              }
+              maxLength={160}
+              disabled={isCreatingSession}
+              required
+            />
+            {sessionTitleError ? (
+              <p
+                id="new-session-title-error"
+                className="field__error"
+                role="alert"
+              >
+                {sessionTitleError}
+              </p>
+            ) : (
+              <p id="new-session-title-help" className="field__helper">
+                Shown to participants when they join with your code.
+              </p>
+            )}
+          </div>
+
+          <div className="field">
+            <label htmlFor="new-session-description">
+              <span>Description</span>
+              <span className="field__optional">Optional</span>
+            </label>
+            <input
+              id="new-session-description"
+              type="text"
+              className="input"
+              placeholder="Lab goal, starter repo, or environment notes"
+              value={newDescription}
+              onChange={(e) => setNewDescription(e.target.value)}
+              maxLength={4000}
+              disabled={isCreatingSession}
+            />
+            <p className="field__helper">
+              Short context displayed under the session title.
+            </p>
+          </div>
+        </div>
+
+        <div className="cell-actions">
+          <button
+            type="submit"
+            id="instructor-create-session-btn"
+            className="btn btn--primary btn--sm"
+            disabled={isCreatingSession}
+          >
+            {isCreatingSession
+              ? 'Creating session…'
+              : 'Create session & join code'}
+          </button>
+          {sessions.length > 0 && (
             <button
               type="button"
-              id="instructor-refresh-btn"
-              className="btn-text"
-              onClick={() => void poll.refresh()}
-              disabled={poll.isLoading || poll.isRefreshing}
-            >
-              <IconRefresh size={14} />
-              {poll.isRefreshing ? 'Syncing…' : 'Refresh'}
-            </button>
-          )}
-          {selectedSession?.status === 'active' && (
-            <button
-              type="button"
-              id="instructor-end-session-btn"
-              className="btn-text btn-text--danger"
-              onClick={() => void handleEndSession()}
-              disabled={busyKey === `end-${selectedSession.id}`}
-            >
-              {busyKey === `end-${selectedSession.id}`
-                ? 'Ending…'
-                : 'End session'}
-            </button>
-          )}
-          {createFormVisible && sessions.length > 0 ? (
-            <button
-              type="button"
-              id="instructor-toggle-create-btn"
               className="btn-text"
               onClick={() => setShowCreateForm(false)}
             >
-              Close form
+              Cancel
             </button>
-          ) : !createFormVisible ? (
+          )}
+        </div>
+      </form>
+    </section>
+  )
+
+  const renderSessionCards = (maxItems?: number) => {
+    const displayed = maxItems ? sessions.slice(0, maxItems) : sessions
+    if (displayed.length === 0) {
+      return (
+        <div className="empty-state">
+          <span className="empty-state__icon" aria-hidden="true">
+            <IconSessions size={20} />
+          </span>
+          <p className="empty-state__title">No sessions created yet</p>
+          <p className="empty-state__desc">
+            Start a session to generate a workshop join code and publish tasks.
+          </p>
+          {!showCreateForm && (
             <button
               type="button"
-              id="instructor-toggle-create-btn"
-              className="btn btn--primary btn--sm desktop-primary-cta"
+              className="btn btn--primary btn--sm"
               onClick={() => setShowCreateForm(true)}
             >
-              <IconPlus size={16} />
-              New session
+              <IconPlus size={15} />
+              Start a Session
             </button>
-          ) : null}
+          )}
         </div>
+      )
+    }
+
+    return (
+      <div className="session-card-list" role="list">
+        {displayed.map((session) => {
+          const isSelected = selectedSession?.id === session.id
+          return (
+            <div
+              key={session.id}
+              role="listitem"
+              className={
+                isSelected
+                  ? 'session-card session-card--active'
+                  : 'session-card'
+              }
+            >
+              <button
+                type="button"
+                className="session-card__select"
+                onClick={() => onSelectSession(session.id)}
+              >
+                <span className="session-card__icon" aria-hidden="true">
+                  <IconCodeBadge size={18} />
+                </span>
+                <span className="session-card__info">
+                  <span className="session-card__title">{session.title}</span>
+                  <span className="session-card__sub">
+                    {session.description?.trim()
+                      ? session.description
+                      : `Hosted by ${currentUserName}`}
+                  </span>
+                </span>
+              </button>
+
+              <div className="session-card__meta">
+                <span className="session-card__date">
+                  <IconCalendar size={14} />
+                  <span className="mono-text">
+                    {formatShortDateTime(session.expires_at)}
+                  </span>
+                </span>
+                <StatusBadge
+                  tone={session.status === 'active' ? 'live' : 'neutral'}
+                >
+                  {session.status === 'active' ? 'Live' : 'Ended'}
+                </StatusBadge>
+              </div>
+            </div>
+          )
+        })}
       </div>
+    )
+  }
+
+  return (
+    <div className="stack stack--lg" id="instructor-dashboard">
+      {/* Greeting Banner on Home */}
+      {activeSection === 'home' ? (
+        <section className="greeting-banner" aria-labelledby="greeting-heading">
+          <div className="greeting-banner__motif" aria-hidden="true" />
+          <div className="greeting-banner__content">
+            <h1 id="greeting-heading" className="greeting-banner__title">
+              {getTimeGreeting()}, {firstName}.
+            </h1>
+            <p className="greeting-banner__subtitle">
+              {selectedSession
+                ? `Managing "${selectedSession.title}" · ${onlineParticipantsCount} of ${participants.length} learners active now.`
+                : 'Ready to teach, guide learners, and run a hands-on workshop today?'}
+            </p>
+            <div className="greeting-banner__actions">
+              {!showCreateForm ? (
+                <button
+                  type="button"
+                  id="instructor-toggle-create-btn"
+                  className="btn btn--primary"
+                  onClick={() => setShowCreateForm(true)}
+                >
+                  <IconPlus size={16} />
+                  Start a Session
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  id="instructor-toggle-create-btn"
+                  className="btn btn--subtle"
+                  onClick={() => setShowCreateForm(false)}
+                >
+                  Close form
+                </button>
+              )}
+
+              {selectedSession && (
+                <button
+                  type="button"
+                  id="instructor-refresh-btn"
+                  className="btn-text"
+                  onClick={() => void poll.refresh()}
+                  disabled={poll.isLoading || poll.isRefreshing}
+                >
+                  <IconRefresh size={14} />
+                  {poll.isRefreshing ? 'Syncing…' : 'Refresh'}
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+      ) : (
+        <div className="console-header">
+          <div className="console-header__copy">
+            <h1 className="console-header__title">
+              {activeSection === 'sessions'
+                ? 'Sessions & Tasks'
+                : activeSection === 'help'
+                  ? 'Help Queue'
+                  : 'Permissions & Audit Log'}
+            </h1>
+            <p className="console-header__desc">
+              {selectedSession
+                ? `Active room: ${selectedSession.title}`
+                : 'Select or start a session to manage tasks, help requests, and permissions.'}
+            </p>
+          </div>
+          <div className="console-header__actions">
+            {selectedSession && (
+              <button
+                type="button"
+                id="instructor-refresh-btn"
+                className="btn-text"
+                onClick={() => void poll.refresh()}
+                disabled={poll.isLoading || poll.isRefreshing}
+              >
+                <IconRefresh size={14} />
+                {poll.isRefreshing ? 'Syncing…' : 'Refresh'}
+              </button>
+            )}
+            {selectedSession?.status === 'active' && (
+              <button
+                type="button"
+                id="instructor-end-session-btn"
+                className="btn btn--danger btn--sm"
+                onClick={() => void handleEndSession()}
+                disabled={busyKey === `end-${selectedSession.id}`}
+              >
+                {busyKey === `end-${selectedSession.id}`
+                  ? 'Ending…'
+                  : 'End Session'}
+              </button>
+            )}
+            {activeSection === 'sessions' && !createFormVisible && (
+              <button
+                type="button"
+                id="instructor-toggle-create-btn"
+                className="btn btn--primary btn--sm"
+                onClick={() => setShowCreateForm(true)}
+              >
+                <IconPlus size={16} />
+                Start a Session
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {actionError && (
         <div className="callout callout--error" role="alert">
@@ -724,116 +1006,7 @@ export function InstructorDashboard({
         </div>
       )}
 
-      {createFormVisible && (
-        <section
-          className="panel"
-          aria-labelledby="instructor-create-session-heading"
-        >
-          <div className="panel__header">
-            <div>
-              <h2
-                id="instructor-create-session-heading"
-                className="panel__title"
-              >
-                Create a live session
-              </h2>
-              <p className="panel__subtitle">
-                Generates a single-use join code active for 8 hours.
-              </p>
-            </div>
-          </div>
-
-          <form
-            className="stack"
-            onSubmit={handleCreateSession}
-            noValidate
-            id="create-session-form"
-          >
-            <div className="dashboard-grid dashboard-grid--two">
-              <div className="field">
-                <label htmlFor="new-session-title">Session title</label>
-                <input
-                  id="new-session-title"
-                  type="text"
-                  className={
-                    sessionTitleError ? 'input input--error' : 'input'
-                  }
-                  placeholder="e.g. Python REST API Workshop"
-                  value={newTitle}
-                  onChange={(e) => {
-                    setNewTitle(e.target.value)
-                    if (sessionTitleError) setSessionTitleError(null)
-                  }}
-                  aria-invalid={Boolean(sessionTitleError)}
-                  aria-describedby={
-                    sessionTitleError
-                      ? 'new-session-title-error'
-                      : 'new-session-title-help'
-                  }
-                  maxLength={160}
-                  disabled={isCreatingSession}
-                  required
-                />
-                {sessionTitleError ? (
-                  <p
-                    id="new-session-title-error"
-                    className="field__error"
-                    role="alert"
-                  >
-                    {sessionTitleError}
-                  </p>
-                ) : (
-                  <p id="new-session-title-help" className="field__helper">
-                    Visible to participants when they join.
-                  </p>
-                )}
-              </div>
-
-              <div className="field">
-                <label htmlFor="new-session-description">
-                  <span>Description</span>
-                  <span className="field__optional">Optional</span>
-                </label>
-                <input
-                  id="new-session-description"
-                  type="text"
-                  className="input"
-                  placeholder="Room topic, starter repo, or lab goals"
-                  value={newDescription}
-                  onChange={(e) => setNewDescription(e.target.value)}
-                  maxLength={4000}
-                  disabled={isCreatingSession}
-                />
-                <p className="field__helper">
-                  Short context displayed under the session title.
-                </p>
-              </div>
-            </div>
-
-            <div className="cell-actions">
-              <button
-                type="submit"
-                id="instructor-create-session-btn"
-                className="btn btn--primary btn--sm"
-                disabled={isCreatingSession}
-              >
-                {isCreatingSession
-                  ? 'Creating session…'
-                  : 'Create session & join code'}
-              </button>
-              {sessions.length > 0 && (
-                <button
-                  type="button"
-                  className="btn-text"
-                  onClick={() => setShowCreateForm(false)}
-                >
-                  Cancel
-                </button>
-              )}
-            </div>
-          </form>
-        </section>
-      )}
+      {createFormVisible && renderCreateSessionPanel()}
 
       {selectedSession && oneTimeJoinCode && (
         <section
@@ -889,40 +1062,85 @@ export function InstructorDashboard({
         </div>
       )}
 
-      {!selectedSession ? (
-        <div className="empty-state">
-          <span className="empty-state__icon" aria-hidden="true">
-            <IconUsers size={22} />
-          </span>
-          <p className="empty-state__title">No workshop session yet</p>
-          <p className="empty-state__desc">
-            Create your first session above to get a join code and start
-            tracking learner progress.
-          </p>
-        </div>
-      ) : (
+      {/* Active read-only permission countdown banner whenever a grant is live */}
+      {selectedSession && activeGrants.length > 0 && !inspectedSnapshot && (
+        <section className="permission-banner" role="status">
+          <div className="permission-banner__main">
+            <span className="consent-icon-wrap" aria-hidden="true">
+              <IconShield size={18} />
+            </span>
+            <div className="permission-banner__copy">
+              <h2 className="permission-banner__title">
+                Read-only access active ·{' '}
+                {resolveUserName(activeGrants[0].participant_id)}
+              </h2>
+              <p className="permission-banner__meta">
+                Task statuses &amp; notes shared with learner consent
+              </p>
+            </div>
+          </div>
+          <div className="permission-banner__right">
+            <span className="countdown-pill mono-text">
+              <IconClock size={14} />
+              {formatCountdown(activeGrants[0].expires_at, effectiveNowMs)} left
+            </span>
+            <button
+              type="button"
+              className="btn btn--subtle btn--sm"
+              onClick={() => handleInspectGrant(activeGrants[0].id)}
+            >
+              Inspect view
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* HOME SECTION */}
+      {activeSection === 'home' && (
         <>
-          <div className="kpi-strip" aria-label="Session summary">
+          {/* 4 real summary cards — zero inflated metrics */}
+          <div className="kpi-strip" aria-label="Workspace summary">
+            <button
+              type="button"
+              className="kpi-cell kpi-cell--interactive"
+              onClick={() => onSelectSection('sessions')}
+            >
+              <span className="kpi-cell__icon" aria-hidden="true">
+                <IconSessions size={16} />
+              </span>
+              <span className="kpi-cell__label">Hosted Sessions</span>
+              <span className="kpi-cell__value tabular">{sessions.length}</span>
+              <span className="kpi-cell__sub tabular">
+                {activeSessionsCount} live now
+              </span>
+            </button>
+
             <div className="kpi-cell">
-              <span className="kpi-cell__label">Participants</span>
+              <span className="kpi-cell__icon" aria-hidden="true">
+                <IconUsers size={16} />
+              </span>
+              <span className="kpi-cell__label">Active Participants</span>
               <span className="kpi-cell__value tabular">
-                {participants.length}
+                {onlineParticipantsCount}
               </span>
               <span className="kpi-cell__sub tabular">
-                {onlineParticipantsCount} active now
+                {participants.length} joined in selected
               </span>
             </div>
-            <div className="kpi-cell">
-              <span className="kpi-cell__label">Tasks</span>
-              <span className="kpi-cell__value tabular">{tasks.length}</span>
-              <span className="kpi-cell__sub">Published steps</span>
-            </div>
-            <div className="kpi-cell">
-              <span className="kpi-cell__label">Help queue</span>
+
+            <button
+              type="button"
+              className="kpi-cell kpi-cell--interactive"
+              onClick={() => onSelectSection('help')}
+            >
+              <span className="kpi-cell__icon" aria-hidden="true">
+                <IconChatBubble size={16} />
+              </span>
+              <span className="kpi-cell__label">Open Help Queue</span>
               <span
                 className={
                   openHelpCount > 0
-                    ? 'kpi-cell__value kpi-cell__value--amber tabular'
+                    ? 'kpi-cell__value kpi-cell__value--accent tabular'
                     : 'kpi-cell__value tabular'
                 }
               >
@@ -931,13 +1149,21 @@ export function InstructorDashboard({
               <span className="kpi-cell__sub tabular">
                 {claimedHelpCount} claimed · {helpRequests.length} total
               </span>
-            </div>
-            <div className="kpi-cell">
-              <span className="kpi-cell__label">Read-only access</span>
+            </button>
+
+            <button
+              type="button"
+              className="kpi-cell kpi-cell--interactive"
+              onClick={() => onSelectSection('audit')}
+            >
+              <span className="kpi-cell__icon" aria-hidden="true">
+                <IconShield size={16} />
+              </span>
+              <span className="kpi-cell__label">Active Permissions</span>
               <span
                 className={
                   activeGrants.length > 0
-                    ? 'kpi-cell__value kpi-cell__value--amber tabular'
+                    ? 'kpi-cell__value kpi-cell__value--accent tabular'
                     : 'kpi-cell__value tabular'
                 }
               >
@@ -949,975 +1175,877 @@ export function InstructorDashboard({
                     {formatCountdown(activeGrants[0].expires_at, effectiveNowMs)}{' '}
                     left
                   </span>
-                ) : activeGrants.length > 1 ? (
-                  `${activeGrants.length} active grants`
                 ) : pendingGrantsCount > 0 ? (
                   `${pendingGrantsCount} awaiting approval`
                 ) : (
                   '15 min · learner-approved'
                 )}
               </span>
-            </div>
-          </div>
-
-          <div className="tab-bar" role="tablist" aria-label="Instructor views">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'overview'}
-              className={
-                activeTab === 'overview'
-                  ? 'tab-btn tab-btn--active'
-                  : 'tab-btn'
-              }
-              onClick={() => setActiveTab('overview')}
-            >
-              Progress
-              <span className="tab-count tabular">{participants.length}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'help'}
-              className={
-                activeTab === 'help' ? 'tab-btn tab-btn--active' : 'tab-btn'
-              }
-              onClick={() => setActiveTab('help')}
-            >
-              Help queue
-              <span
-                className={
-                  openHelpCount > 0
-                    ? 'tab-count tab-count--amber tabular'
-                    : 'tab-count tabular'
-                }
-              >
-                {openHelpCount}
-              </span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'permissions'}
-              className={
-                activeTab === 'permissions'
-                  ? 'tab-btn tab-btn--active'
-                  : 'tab-btn'
-              }
-              onClick={() => setActiveTab('permissions')}
-            >
-              Permissions
-              <span className="tab-count tabular">{grants.length}</span>
             </button>
           </div>
 
-          {poll.isLoading && !bundle ? (
-            <div className="panel" role="status" aria-label="Loading session">
-              <div className="skeleton-stack">
-                <div className="skeleton-line skeleton-line--sm" />
-                <div className="skeleton-row" />
-                <div className="skeleton-row" />
-                <div className="skeleton-row" />
+          {/* Sessions preview section */}
+          <section className="panel" aria-labelledby="home-sessions-heading">
+            <div className="panel__header">
+              <div>
+                <h2 id="home-sessions-heading" className="panel__title">
+                  Your Sessions
+                </h2>
+                <p className="panel__subtitle">
+                  Select any workshop to view participant progress and manage
+                  tasks.
+                </p>
               </div>
+              {sessions.length > 0 && (
+                <button
+                  type="button"
+                  className="btn-text"
+                  onClick={() => onSelectSection('sessions')}
+                >
+                  Manage tasks &amp; all ({sessions.length})
+                </button>
+              )}
             </div>
-          ) : (
-            <>
-              {activeTab === 'overview' && (
-                <div className="stack stack--lg">
-                  <section
-                    className="panel"
-                    aria-labelledby="instructor-progress-heading"
+            {renderSessionCards(4)}
+          </section>
+
+          {/* Participant Progress Rows for Selected Session */}
+          {selectedSession && (
+            <section
+              className="panel"
+              aria-labelledby="instructor-progress-heading"
+            >
+              <div className="panel__header">
+                <div>
+                  <h2
+                    id="instructor-progress-heading"
+                    className="panel__title"
                   >
-                    <div className="panel__header">
-                      <div>
-                        <h2
-                          id="instructor-progress-heading"
-                          className="panel__title"
-                        >
-                          Class progress
-                        </h2>
-                        <p className="panel__subtitle">
-                          {onlineParticipantsCount} of {participants.length}{' '}
-                          participants active · updates every 4s
-                        </p>
-                      </div>
-                      {participants.length > 0 && (
-                        <StatusBadge tone="ready" dot>
-                          {onlineParticipantsCount} online
-                        </StatusBadge>
-                      )}
-                    </div>
+                    Participant Progress · {selectedSession.title}
+                  </h2>
+                  <p className="panel__subtitle">
+                    {onlineParticipantsCount} of {participants.length} active ·{' '}
+                    {tasks.length} published{' '}
+                    {tasks.length === 1 ? 'task' : 'tasks'} · syncs every 4s
+                  </p>
+                </div>
+                <div className="cell-actions">
+                  {participants.length > 0 && (
+                    <StatusBadge tone="ready" dot>
+                      {onlineParticipantsCount} online
+                    </StatusBadge>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn--subtle btn--sm"
+                    onClick={() => onSelectSection('sessions')}
+                  >
+                    Manage tasks
+                  </button>
+                  {selectedSession.status === 'active' && (
+                    <button
+                      type="button"
+                      id="instructor-end-session-btn"
+                      className="btn btn--danger btn--sm"
+                      onClick={() => void handleEndSession()}
+                      disabled={busyKey === `end-${selectedSession.id}`}
+                    >
+                      {busyKey === `end-${selectedSession.id}`
+                        ? 'Ending…'
+                        : 'End Session'}
+                    </button>
+                  )}
+                </div>
+              </div>
 
-                    {participants.length === 0 ? (
-                      <div className="empty-state">
-                        <span className="empty-state__icon" aria-hidden="true">
-                          <IconUsers size={20} />
-                        </span>
-                        <p className="empty-state__title">
-                          Waiting for participants
-                        </p>
-                        <p className="empty-state__desc">
-                          Share your session join code. Learner presence and
-                          task progress appear here automatically.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="roster-table" role="list">
-                        <div className="roster-table__head" aria-hidden="true">
-                          <span>Participant</span>
-                          <span>Progress</span>
-                          <span>Status</span>
-                          <span>Latest note</span>
-                          <span className="roster-table__head-right">
-                            Access
-                          </span>
-                        </div>
+              {poll.isLoading && !bundle ? (
+                <div className="skeleton-stack" role="status">
+                  <div className="skeleton-row" />
+                  <div className="skeleton-row" />
+                  <div className="skeleton-row" />
+                </div>
+              ) : participants.length === 0 ? (
+                <div className="empty-state">
+                  <span className="empty-state__icon" aria-hidden="true">
+                    <IconUsers size={20} />
+                  </span>
+                  <p className="empty-state__title">Waiting for participants</p>
+                  <p className="empty-state__desc">
+                    Share your session join code. Learner presence, checklist
+                    progress, and notes appear here automatically.
+                  </p>
+                </div>
+              ) : (
+                <div className="roster-table" role="list">
+                  <div className="roster-table__head" aria-hidden="true">
+                    <span>Participant</span>
+                    <span>Progress</span>
+                    <span>Status</span>
+                    <span>Latest note</span>
+                    <span className="roster-table__head-right">Access</span>
+                  </div>
 
-                        {participants.map((member) => {
-                          const online = isPresenceOnline(
-                            member.last_seen_at,
-                            effectiveNowMs,
-                          )
-                          const userProgress =
-                            progressByUser[member.user_id] ?? {}
-                          const doneCount = tasks.filter(
-                            (t) => userProgress[t.id]?.status === 'done',
-                          ).length
-                          const stuckCount = tasks.filter(
-                            (t) => userProgress[t.id]?.status === 'stuck',
-                          ).length
-                          const pct =
-                            tasks.length > 0
-                              ? Math.round((doneCount / tasks.length) * 100)
-                              : 0
-                          const latestGrant =
-                            latestGrantByParticipant[member.user_id] ?? null
-                          const grantActive =
-                            latestGrant !== null &&
-                            isPermissionGrantCurrentlyActive(
-                              latestGrant,
-                              effectiveNowMs,
-                            )
-                          const participantName = resolveUserName(
-                            member.user_id,
-                          )
-                          const nameParts = participantName
-                            .split(/\s+/)
-                            .filter(Boolean)
-                          const monogram = (
-                            nameParts.length >= 2
-                              ? `${nameParts[0][0] ?? ''}${nameParts[1][0] ?? ''}`
-                              : participantName
-                                  .replace(/[^a-zA-Z0-9]/g, '')
-                                  .slice(0, 2)
-                          ).toUpperCase()
+                  {participants.map((member) => {
+                    const online = isPresenceOnline(
+                      member.last_seen_at,
+                      effectiveNowMs,
+                    )
+                    const userProgress = progressByUser[member.user_id] ?? {}
+                    const doneCount = tasks.filter(
+                      (t) => userProgress[t.id]?.status === 'done',
+                    ).length
+                    const stuckCount = tasks.filter(
+                      (t) => userProgress[t.id]?.status === 'stuck',
+                    ).length
+                    const pct =
+                      tasks.length > 0
+                        ? Math.round((doneCount / tasks.length) * 100)
+                        : 0
+                    const latestGrant =
+                      latestGrantByParticipant[member.user_id] ?? null
+                    const grantActive =
+                      latestGrant !== null &&
+                      isPermissionGrantCurrentlyActive(
+                        latestGrant,
+                        effectiveNowMs,
+                      )
+                    const participantName = resolveUserName(member.user_id)
+                    const nameParts = participantName
+                      .split(/\s+/)
+                      .filter(Boolean)
+                    const monogram = (
+                      nameParts.length >= 2
+                        ? `${nameParts[0][0] ?? ''}${nameParts[1][0] ?? ''}`
+                        : participantName
+                            .replace(/[^a-zA-Z0-9]/g, '')
+                            .slice(0, 2)
+                    ).toUpperCase()
 
-                          // Pick the most informative note (prioritize stuck task note, else latest non-empty note)
-                          const userTaskRows = tasks
-                            .map((t) => userProgress[t.id])
-                            .filter((r): r is TaskProgressRow => Boolean(r))
-                          const stuckWithNote = userTaskRows.find(
-                            (r) => r.status === 'stuck' && r.note?.trim(),
-                          )
-                          const latestWithNote = [...userTaskRows]
-                            .sort((a, b) =>
-                              b.updated_at.localeCompare(a.updated_at),
-                            )
-                            .find((r) => r.note?.trim())
-                          const featuredNote =
-                            stuckWithNote?.note?.trim() ??
-                            latestWithNote?.note?.trim() ??
-                            ''
-                          const isExpanded = Boolean(
-                            expandedParticipants[member.user_id],
-                          )
+                    const userTaskRows = tasks
+                      .map((t) => userProgress[t.id])
+                      .filter((r): r is TaskProgressRow => Boolean(r))
+                    const stuckWithNote = userTaskRows.find(
+                      (r) => r.status === 'stuck' && r.note?.trim(),
+                    )
+                    const latestWithNote = [...userTaskRows]
+                      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+                      .find((r) => r.note?.trim())
+                    const featuredNote =
+                      stuckWithNote?.note?.trim() ??
+                      latestWithNote?.note?.trim() ??
+                      ''
+                    const isExpanded = Boolean(
+                      expandedParticipants[member.user_id],
+                    )
 
-                          return (
-                            <div
-                              key={member.user_id}
+                    return (
+                      <div
+                        key={member.user_id}
+                        className={
+                          stuckCount > 0
+                            ? 'roster-row roster-row--attention'
+                            : 'roster-row'
+                        }
+                        role="listitem"
+                      >
+                        <div className="roster-row__main">
+                          <div className="roster-cell-person">
+                            <span
                               className={
                                 stuckCount > 0
-                                  ? 'roster-row roster-row--attention'
-                                  : 'roster-row'
+                                  ? 'avatar-circle avatar-circle--accent'
+                                  : 'avatar-circle'
                               }
-                              role="listitem"
-                            >
-                              <div className="roster-row__main">
-                                {/* Col 1: Identity */}
-                                <div className="roster-cell-person">
-                                  <span
-                                    className={
-                                      stuckCount > 0
-                                        ? 'avatar-circle avatar-circle--amber'
-                                        : 'avatar-circle'
-                                    }
-                                    aria-hidden="true"
-                                  >
-                                    {monogram || 'P'}
-                                    <span
-                                      className={
-                                        online
-                                          ? 'avatar-circle__dot'
-                                          : 'avatar-circle__dot avatar-circle__dot--idle'
-                                      }
-                                    />
-                                  </span>
-                                  <div className="roster-identity">
-                                    <span
-                                      className="roster-identity__name"
-                                      title={member.user_id}
-                                    >
-                                      {participantName}
-                                    </span>
-                                    <span className="roster-identity__sub">
-                                      {online ? 'Active' : 'Away'} ·{' '}
-                                      {formatRelativeAge(
-                                        member.last_seen_at,
-                                        effectiveNowMs,
-                                      )}
-                                    </span>
-                                  </div>
-                                </div>
-
-                                {/* Col 2: Progress bar + fraction */}
-                                <div className="roster-cell-progress">
-                                  <div
-                                    className="progress-bar"
-                                    aria-hidden="true"
-                                  >
-                                    <div
-                                      className="progress-bar__fill"
-                                      style={{ width: `${pct}%` }}
-                                    />
-                                  </div>
-                                  <span className="progress-fraction tabular">
-                                    {doneCount}/{tasks.length}
-                                  </span>
-                                </div>
-
-                                {/* Col 3: Status badge */}
-                                <div className="roster-cell-status">
-                                  {stuckCount > 0 ? (
-                                    <StatusBadge tone="warning">
-                                      {stuckCount} stuck
-                                    </StatusBadge>
-                                  ) : tasks.length > 0 &&
-                                    doneCount === tasks.length ? (
-                                    <StatusBadge tone="ready" dot>
-                                      Done
-                                    </StatusBadge>
-                                  ) : (
-                                    <StatusBadge tone="neutral">
-                                      In progress
-                                    </StatusBadge>
-                                  )}
-                                </div>
-
-                                {/* Col 4: Latest note */}
-                                <div className="roster-cell-note">
-                                  {featuredNote ? (
-                                    <span title={featuredNote}>
-                                      {featuredNote}
-                                    </span>
-                                  ) : (
-                                    <span className="muted-dash">—</span>
-                                  )}
-                                </div>
-
-                                {/* Col 5: Actions */}
-                                <div className="roster-cell-actions">
-                                  {grantActive && latestGrant ? (
-                                    <button
-                                      type="button"
-                                      className="btn-text btn-text--amber"
-                                      onClick={() =>
-                                        handleInspectGrant(latestGrant.id)
-                                      }
-                                    >
-                                      <IconClock size={14} />
-                                      <span>Inspect</span>
-                                      <span className="mono-text">
-                                        {formatCountdown(
-                                          latestGrant.expires_at,
-                                          effectiveNowMs,
-                                        )}
-                                      </span>
-                                    </button>
-                                  ) : latestGrant?.status === 'requested' ? (
-                                    <StatusBadge tone="warning">
-                                      Pending
-                                    </StatusBadge>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      className="btn-text"
-                                      disabled={
-                                        selectedSession.status !== 'active' ||
-                                        busyKey === `perm-${member.user_id}`
-                                      }
-                                      onClick={() =>
-                                        void handleRequestPermission(
-                                          member.user_id,
-                                        )
-                                      }
-                                    >
-                                      {busyKey === `perm-${member.user_id}`
-                                        ? 'Requesting…'
-                                        : 'Request access'}
-                                    </button>
-                                  )}
-
-                                  {tasks.length > 0 && (
-                                    <button
-                                      type="button"
-                                      className="roster-expand-btn"
-                                      aria-expanded={isExpanded}
-                                      aria-label={`${isExpanded ? 'Hide' : 'Show'} step details for ${participantName}`}
-                                      onClick={() =>
-                                        toggleParticipantExpanded(
-                                          member.user_id,
-                                        )
-                                      }
-                                    >
-                                      <span>Steps</span>
-                                      <IconChevronDown
-                                        size={14}
-                                        className={
-                                          isExpanded
-                                            ? 'chev chev--open'
-                                            : 'chev'
-                                        }
-                                      />
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-
-                              {isExpanded && tasks.length > 0 && (
-                                <div
-                                  className="participant-task-list"
-                                  aria-label={`Step details for ${participantName}`}
-                                >
-                                  {tasks.map((task, idx) => {
-                                    const progressRow = userProgress[task.id]
-                                    const status =
-                                      progressRow?.status ?? 'not_started'
-                                    const noteText =
-                                      progressRow?.note?.trim() ?? ''
-
-                                    return (
-                                      <div
-                                        key={task.id}
-                                        className={
-                                          status === 'stuck'
-                                            ? 'snapshot-item snapshot-item--attention'
-                                            : 'snapshot-item'
-                                        }
-                                      >
-                                        <div className="snapshot-item__top">
-                                          <div className="snapshot-item__title-wrap">
-                                            <span className="step-num-inline tabular">
-                                              {String(idx + 1).padStart(2, '0')}
-                                            </span>
-                                            <span className="snapshot-item__title">
-                                              {task.title}
-                                            </span>
-                                          </div>
-                                          <div className="snapshot-item__meta">
-                                            <StatusBadge
-                                              tone={taskProgressTone(status)}
-                                              dot={status === 'done'}
-                                            >
-                                              {taskProgressLabel(status)}
-                                            </StatusBadge>
-                                            {progressRow && (
-                                              <span className="timestamp-text mono-text">
-                                                {formatClockTime(
-                                                  progressRow.updated_at,
-                                                )}
-                                              </span>
-                                            )}
-                                          </div>
-                                        </div>
-                                        {noteText && (
-                                          <p className="task-note-text">
-                                            {noteText}
-                                          </p>
-                                        )}
-                                      </div>
-                                    )
-                                  })}
-                                </div>
-                              )}
-                            </div>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </section>
-
-                  <section
-                    className={
-                      mobileTasksOpen
-                        ? 'panel panel--collapsible-mobile panel--mobile-open'
-                        : 'panel panel--collapsible-mobile'
-                    }
-                    aria-labelledby="instructor-tasks-heading"
-                  >
-                    <div className="panel__header panel__header--nowrap">
-                      <div className="panel__header-copy">
-                        <h2
-                          id="instructor-tasks-heading"
-                          className="panel__title"
-                        >
-                          Session tasks ({tasks.length})
-                        </h2>
-                        <p className="panel__subtitle">
-                          Published steps appear on every learner&apos;s
-                          checklist.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        className="mobile-collapse-toggle"
-                        aria-expanded={mobileTasksOpen}
-                        onClick={() => setMobileTasksOpen((prev) => !prev)}
-                      >
-                        <span>{mobileTasksOpen ? 'Hide' : 'Manage'}</span>
-                        <IconChevronDown
-                          size={15}
-                          className={
-                            mobileTasksOpen ? 'chev chev--open' : 'chev'
-                          }
-                        />
-                      </button>
-                    </div>
-
-                    <div className="panel__collapsible-body">
-                      <div className="tasks-manager-grid">
-                        <form
-                          className="stack"
-                          onSubmit={handleAddTask}
-                          noValidate
-                          id="instructor-add-task-form"
-                        >
-                          <div className="field">
-                            <label htmlFor="new-task-title">Task title</label>
-                            <input
-                              id="new-task-title"
-                              type="text"
-                              className={
-                                taskTitleError ? 'input input--error' : 'input'
-                              }
-                              placeholder="e.g. Create /users endpoint and return JSON"
-                              value={taskTitle}
-                              onChange={(e) => {
-                                setTaskTitle(e.target.value)
-                                if (taskTitleError) setTaskTitleError(null)
-                              }}
-                              aria-invalid={Boolean(taskTitleError)}
-                              aria-describedby={
-                                taskTitleError
-                                  ? 'new-task-title-error'
-                                  : undefined
-                              }
-                              maxLength={200}
-                              disabled={isAddingTask}
-                              required
-                            />
-                            {taskTitleError && (
-                              <p
-                                id="new-task-title-error"
-                                className="field__error"
-                                role="alert"
-                              >
-                                {taskTitleError}
-                              </p>
-                            )}
-                          </div>
-                          <div className="field">
-                            <label htmlFor="new-task-instructions">
-                              <span>Instructions</span>
-                              <span className="field__optional">Optional</span>
-                            </label>
-                            <textarea
-                              id="new-task-instructions"
-                              className="textarea"
-                              placeholder="Commands, expected output, or hints"
-                              value={taskInstructions}
-                              onChange={(e) =>
-                                setTaskInstructions(e.target.value)
-                              }
-                              maxLength={10000}
-                              disabled={isAddingTask}
-                            />
-                          </div>
-                          <div>
-                            <button
-                              type="submit"
-                              id="instructor-add-task-btn"
-                              className="btn btn--subtle btn--sm"
-                              disabled={isAddingTask}
-                            >
-                              {isAddingTask ? 'Publishing…' : 'Publish task'}
-                            </button>
-                          </div>
-                        </form>
-
-                        {tasks.length === 0 ? (
-                          <div className="empty-state">
-                            <span
-                              className="empty-state__icon"
                               aria-hidden="true"
                             >
-                              <IconClipboard size={20} />
+                              {monogram || 'P'}
+                              <span
+                                className={
+                                  online
+                                    ? 'avatar-circle__dot'
+                                    : 'avatar-circle__dot avatar-circle__dot--idle'
+                                }
+                              />
                             </span>
-                            <p className="empty-state__title">No tasks yet</p>
-                            <p className="empty-state__desc">
-                              Add your first workshop step and learners will see
-                              it right away.
-                            </p>
-                          </div>
-                        ) : (
-                          <div className="stack stack--sm">
-                            {tasks.map((task, idx) => (
-                              <div key={task.id} className="row-item">
-                                <div className="row-item__top">
-                                  <div className="snapshot-item__title-wrap">
-                                    <span className="step-num-inline tabular">
-                                      {String(idx + 1).padStart(2, '0')}
-                                    </span>
-                                    <span className="row-item__title">
-                                      {task.title}
-                                    </span>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    className="btn-text btn-text--danger"
-                                    disabled={busyKey === `del-task-${task.id}`}
-                                    onClick={() =>
-                                      void handleDeleteTask(task.id)
-                                    }
-                                  >
-                                    {busyKey === `del-task-${task.id}`
-                                      ? 'Removing…'
-                                      : 'Delete'}
-                                  </button>
-                                </div>
-                                {task.instructions && (
-                                  <p className="row-item__body">
-                                    {task.instructions}
-                                  </p>
+                            <div className="roster-identity">
+                              <span
+                                className="roster-identity__name"
+                                title={member.user_id}
+                              >
+                                {participantName}
+                              </span>
+                              <span className="roster-identity__sub">
+                                {online ? 'Active' : 'Away'} ·{' '}
+                                {formatRelativeAge(
+                                  member.last_seen_at,
+                                  effectiveNowMs,
                                 )}
-                              </div>
-                            ))}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="roster-cell-progress">
+                            <div className="progress-bar" aria-hidden="true">
+                              <div
+                                className="progress-bar__fill"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <span className="progress-fraction tabular">
+                              {doneCount}/{tasks.length}
+                            </span>
+                          </div>
+
+                          <div className="roster-cell-status">
+                            {stuckCount > 0 ? (
+                              <StatusBadge tone="warning">
+                                {stuckCount} stuck
+                              </StatusBadge>
+                            ) : tasks.length > 0 &&
+                              doneCount === tasks.length ? (
+                              <StatusBadge tone="ready" dot>
+                                Done
+                              </StatusBadge>
+                            ) : (
+                              <StatusBadge tone="neutral">
+                                In progress
+                              </StatusBadge>
+                            )}
+                          </div>
+
+                          <div className="roster-cell-note">
+                            {featuredNote ? (
+                              <span title={featuredNote}>{featuredNote}</span>
+                            ) : (
+                              <span className="muted-dash">—</span>
+                            )}
+                          </div>
+
+                          <div className="roster-cell-actions">
+                            {grantActive && latestGrant ? (
+                              <button
+                                type="button"
+                                className="btn-text btn-text--accent"
+                                onClick={() =>
+                                  handleInspectGrant(latestGrant.id)
+                                }
+                              >
+                                <IconClock size={14} />
+                                <span>Inspect</span>
+                                <span className="mono-text">
+                                  {formatCountdown(
+                                    latestGrant.expires_at,
+                                    effectiveNowMs,
+                                  )}
+                                </span>
+                              </button>
+                            ) : latestGrant?.status === 'requested' ? (
+                              <StatusBadge tone="warning">Pending</StatusBadge>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn-text"
+                                disabled={
+                                  selectedSession.status !== 'active' ||
+                                  busyKey === `perm-${member.user_id}`
+                                }
+                                onClick={() =>
+                                  void handleRequestPermission(member.user_id)
+                                }
+                              >
+                                {busyKey === `perm-${member.user_id}`
+                                  ? 'Requesting…'
+                                  : 'Request access'}
+                              </button>
+                            )}
+
+                            {tasks.length > 0 && (
+                              <button
+                                type="button"
+                                className="roster-expand-btn"
+                                aria-expanded={isExpanded}
+                                aria-label={`${isExpanded ? 'Hide' : 'Show'} step details for ${participantName}`}
+                                onClick={() =>
+                                  toggleParticipantExpanded(member.user_id)
+                                }
+                              >
+                                <span>Steps</span>
+                                <IconChevronDown
+                                  size={14}
+                                  className={
+                                    isExpanded ? 'chev chev--open' : 'chev'
+                                  }
+                                />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {isExpanded && tasks.length > 0 && (
+                          <div
+                            className="participant-task-list"
+                            aria-label={`Step details for ${participantName}`}
+                          >
+                            {tasks.map((task, idx) => {
+                              const progressRow = userProgress[task.id]
+                              const status =
+                                progressRow?.status ?? 'not_started'
+                              const noteText = progressRow?.note?.trim() ?? ''
+
+                              return (
+                                <div
+                                  key={task.id}
+                                  className={
+                                    status === 'stuck'
+                                      ? 'snapshot-item snapshot-item--attention'
+                                      : 'snapshot-item'
+                                  }
+                                >
+                                  <div className="snapshot-item__top">
+                                    <div className="snapshot-item__title-wrap">
+                                      <span className="step-num-inline tabular">
+                                        {String(idx + 1).padStart(2, '0')}
+                                      </span>
+                                      <span className="snapshot-item__title">
+                                        {task.title}
+                                      </span>
+                                    </div>
+                                    <div className="snapshot-item__meta">
+                                      <StatusBadge
+                                        tone={taskProgressTone(status)}
+                                        dot={status === 'done'}
+                                      >
+                                        {taskProgressLabel(status)}
+                                      </StatusBadge>
+                                      {progressRow && (
+                                        <span className="timestamp-text mono-text">
+                                          {formatClockTime(
+                                            progressRow.updated_at,
+                                          )}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                  {noteText && (
+                                    <p className="task-note-text">{noteText}</p>
+                                  )}
+                                </div>
+                              )
+                            })}
                           </div>
                         )}
                       </div>
-                    </div>
-                  </section>
+                    )
+                  })}
                 </div>
               )}
-
-              {activeTab === 'help' && (
-                <section
-                  className="panel"
-                  aria-labelledby="instructor-help-heading"
-                >
-                  <div className="panel__header">
-                    <div>
-                      <h2 id="instructor-help-heading" className="panel__title">
-                        Help queue ({helpRequests.length})
-                      </h2>
-                      <p className="panel__subtitle">
-                        Claim requests, ask for read-only access, or mark them
-                        resolved.
-                      </p>
-                    </div>
-                    <StatusBadge
-                      tone={openHelpCount > 0 ? 'warning' : 'neutral'}
-                    >
-                      {openHelpCount} open · {claimedHelpCount} claimed
-                    </StatusBadge>
-                  </div>
-
-                  {helpRequests.length === 0 ? (
-                    <div className="empty-state">
-                      <span className="empty-state__icon" aria-hidden="true">
-                        <IconChatBubble size={20} />
-                      </span>
-                      <p className="empty-state__title">Help queue is clear</p>
-                      <p className="empty-state__desc">
-                        When a participant asks for a hand, their request shows
-                        up here.
-                      </p>
-                      <button
-                        type="button"
-                        className="btn btn--subtle btn--sm"
-                        onClick={() => setActiveTab('overview')}
-                      >
-                        Back to class progress
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="stack stack--sm">
-                      {helpRequests.map((hr) => {
-                        const latestGrant =
-                          latestGrantByParticipant[hr.participant_id] ?? null
-                        const grantActive =
-                          latestGrant !== null &&
-                          isPermissionGrantCurrentlyActive(
-                            latestGrant,
-                            effectiveNowMs,
-                          )
-
-                        return (
-                          <div
-                            key={hr.id}
-                            className={
-                              hr.status === 'open'
-                                ? 'row-item row-item--attention'
-                                : 'row-item'
-                            }
-                          >
-                            <div className="row-item__top">
-                              <div className="cell-actions">
-                                <span
-                                  className="help-row__author"
-                                  title={hr.participant_id}
-                                >
-                                  {resolveUserName(hr.participant_id)}
-                                </span>
-                                <StatusBadge
-                                  tone={helpStatusTone(hr.status)}
-                                  dot={hr.status === 'resolved'}
-                                >
-                                  {hr.status}
-                                </StatusBadge>
-                                {hr.task_id && (
-                                  <StatusBadge tone="neutral">
-                                    {taskTitleById[hr.task_id] ??
-                                      shortId(hr.task_id)}
-                                  </StatusBadge>
-                                )}
-                              </div>
-                              <span className="timestamp-text mono-text">
-                                {formatClockTime(hr.created_at)}
-                              </span>
-                            </div>
-
-                            <p className="row-item__body">{hr.message}</p>
-
-                            <div className="cell-actions">
-                              {hr.status === 'open' && (
-                                <button
-                                  type="button"
-                                  className="btn btn--subtle btn--sm"
-                                  disabled={busyKey === `claim-${hr.id}`}
-                                  onClick={() => void handleClaimHelp(hr.id)}
-                                >
-                                  {busyKey === `claim-${hr.id}`
-                                    ? 'Claiming…'
-                                    : 'Claim'}
-                                </button>
-                              )}
-
-                              {grantActive && latestGrant ? (
-                                <button
-                                  type="button"
-                                  className="btn-text btn-text--amber"
-                                  onClick={() =>
-                                    handleInspectGrant(latestGrant.id)
-                                  }
-                                >
-                                  <IconClock size={14} />
-                                  <span>Open view</span>
-                                  <span className="mono-text">
-                                    {formatCountdown(
-                                      latestGrant.expires_at,
-                                      effectiveNowMs,
-                                    )}
-                                  </span>
-                                </button>
-                              ) : latestGrant?.status === 'requested' ? (
-                                <StatusBadge tone="warning">
-                                  Permission pending
-                                </StatusBadge>
-                              ) : (
-                                hr.status !== 'resolved' && (
-                                  <button
-                                    type="button"
-                                    className="btn-text"
-                                    disabled={
-                                      selectedSession.status !== 'active' ||
-                                      busyKey === `perm-${hr.participant_id}`
-                                    }
-                                    onClick={() =>
-                                      void handleRequestPermission(
-                                        hr.participant_id,
-                                      )
-                                    }
-                                  >
-                                    Request read-only
-                                  </button>
-                                )
-                              )}
-
-                              {hr.status !== 'resolved' && (
-                                <button
-                                  type="button"
-                                  className="btn-text"
-                                  disabled={busyKey === `resolve-${hr.id}`}
-                                  onClick={() => void handleResolveHelp(hr.id)}
-                                >
-                                  {busyKey === `resolve-${hr.id}`
-                                    ? 'Resolving…'
-                                    : 'Mark resolved'}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
-                </section>
-              )}
-
-              {activeTab === 'permissions' && (
-                <div className="dashboard-grid dashboard-grid--two">
-                  <section
-                    className="panel"
-                    aria-labelledby="instructor-grants-heading"
-                  >
-                    <div className="panel__header">
-                      <div>
-                        <h2
-                          id="instructor-grants-heading"
-                          className="panel__title"
-                        >
-                          Permission grants ({grants.length})
-                        </h2>
-                        <p className="panel__subtitle">
-                          Timed 15-minute read-only grants approved by learners.
-                        </p>
-                      </div>
-                    </div>
-
-                    {grants.length === 0 ? (
-                      <div className="empty-state">
-                        <span className="empty-state__icon" aria-hidden="true">
-                          <IconShield size={20} />
-                        </span>
-                        <p className="empty-state__title">
-                          No permission requests yet
-                        </p>
-                        <p className="empty-state__desc">
-                          Request read-only access from any participant row in
-                          Progress or Help.
-                        </p>
-                        <button
-                          type="button"
-                          className="btn btn--subtle btn--sm"
-                          onClick={() => setActiveTab('overview')}
-                        >
-                          View class progress
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="table-wrap">
-                        <table className="data-table responsive-table">
-                          <thead>
-                            <tr>
-                              <th>Participant</th>
-                              <th>Status</th>
-                              <th>Time</th>
-                              <th>Action</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {grants.map((grant) => {
-                              const active = isPermissionGrantCurrentlyActive(
-                                grant,
-                                effectiveNowMs,
-                              )
-                              const displayStatus =
-                                grant.status === 'approved' && !active
-                                  ? 'expired'
-                                  : grant.status
-
-                              return (
-                                <tr key={grant.id}>
-                                  <td
-                                    className="cell-primary"
-                                    data-label="Participant"
-                                    title={grant.participant_id}
-                                  >
-                                    {resolveUserName(grant.participant_id)}
-                                  </td>
-                                  <td data-label="Status">
-                                    <StatusBadge
-                                      tone={grantStatusTone(displayStatus)}
-                                      dot={displayStatus === 'approved'}
-                                    >
-                                      {displayStatus}
-                                    </StatusBadge>
-                                  </td>
-                                  <td
-                                    className="cell-mono tabular"
-                                    data-label="Time"
-                                  >
-                                    {active ? (
-                                      <span className="countdown-pill countdown-pill--compact mono-text">
-                                        <IconClock size={13} />
-                                        {formatCountdown(
-                                          grant.expires_at,
-                                          effectiveNowMs,
-                                        )}
-                                      </span>
-                                    ) : grant.decided_at ? (
-                                      formatClockTime(grant.decided_at)
-                                    ) : (
-                                      formatClockTime(grant.requested_at)
-                                    )}
-                                  </td>
-                                  <td data-label="Action">
-                                    {active ? (
-                                      <button
-                                        type="button"
-                                        className="btn-text btn-text--amber"
-                                        onClick={() =>
-                                          handleInspectGrant(grant.id)
-                                        }
-                                      >
-                                        Open view
-                                      </button>
-                                    ) : (
-                                      <span className="muted-copy">
-                                        {formatGrantScope(grant.scope)}
-                                      </span>
-                                    )}
-                                  </td>
-                                </tr>
-                              )
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </section>
-
-                  <section
-                    className="panel"
-                    aria-labelledby="instructor-audit-heading"
-                  >
-                    <div className="panel__header">
-                      <div>
-                        <h2
-                          id="instructor-audit-heading"
-                          className="panel__title"
-                        >
-                          Session audit log ({auditLog.length})
-                        </h2>
-                        <p className="panel__subtitle">
-                          Immutable record of session events and permission
-                          decisions.
-                        </p>
-                      </div>
-                    </div>
-
-                    {auditLog.length === 0 ? (
-                      <div className="empty-state">
-                        <span className="empty-state__icon" aria-hidden="true">
-                          <IconClipboard size={20} />
-                        </span>
-                        <p className="empty-state__title">
-                          No audit entries yet
-                        </p>
-                        <p className="empty-state__desc">
-                          Session joins, help requests, and permission actions
-                          are recorded here automatically.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="table-wrap">
-                        <table className="data-table responsive-table">
-                          <thead>
-                            <tr>
-                              <th>Time</th>
-                              <th>Event</th>
-                              <th>Actor</th>
-                              <th>Target</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {auditLog.map((entry) => (
-                              <tr key={entry.id}>
-                                <td
-                                  className="cell-mono tabular"
-                                  data-label="Time"
-                                >
-                                  {formatClockTime(entry.created_at)}
-                                </td>
-                                <td
-                                  className="cell-primary"
-                                  data-label="Event"
-                                >
-                                  {entry.action}
-                                </td>
-                                <td
-                                  data-label="Actor"
-                                  title={entry.actor_id}
-                                >
-                                  {resolveUserName(entry.actor_id)}
-                                </td>
-                                <td
-                                  data-label="Target"
-                                  title={entry.target_id ?? undefined}
-                                >
-                                  {formatAuditTarget(entry)}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </section>
-                </div>
-              )}
-            </>
+            </section>
           )}
         </>
       )}
 
-      <WorkspaceBoundaryPanel
-        role="instructor"
-        permissionState={boundaryPermissionState}
-        activeSnapshot={inspectedSnapshot}
-        nowMs={effectiveNowMs}
-        onCloseSnapshot={() => {
-          if (resolvedInspectedGrantId) {
-            setDismissedGrantId(resolvedInspectedGrantId)
-          }
-          setInspectedGrant(null)
-        }}
-      />
+      {/* SESSIONS & TASKS SECTION */}
+      {activeSection === 'sessions' && (
+        <div className="stack stack--lg">
+          <section className="panel" aria-labelledby="all-sessions-heading">
+            <div className="panel__header">
+              <div>
+                <h2 id="all-sessions-heading" className="panel__title">
+                  Hosted Sessions ({sessions.length})
+                </h2>
+                <p className="panel__subtitle">
+                  Choose a session to publish or edit workshop tasks.
+                </p>
+              </div>
+            </div>
+            {renderSessionCards()}
+          </section>
 
-      {!createFormVisible && (
-        <div className="mobile-sticky-bar">
-          <button
-            type="button"
-            className="btn btn--primary btn--lg"
-            onClick={() => {
-              setShowCreateForm(true)
-              window.scrollTo({ top: 0, behavior: 'smooth' })
-            }}
-          >
-            <IconPlus size={17} />
-            New session
-          </button>
+          {selectedSession && (
+            <section
+              className="panel"
+              aria-labelledby="instructor-tasks-heading"
+            >
+              <div className="panel__header">
+                <div>
+                  <h2 id="instructor-tasks-heading" className="panel__title">
+                    Tasks for {selectedSession.title} ({tasks.length})
+                  </h2>
+                  <p className="panel__subtitle">
+                    Published steps appear immediately on every learner&apos;s
+                    checklist.
+                  </p>
+                </div>
+              </div>
+
+              <div className="tasks-manager-grid">
+                <form
+                  className="stack"
+                  onSubmit={handleAddTask}
+                  noValidate
+                  id="instructor-add-task-form"
+                >
+                  <div className="field">
+                    <label htmlFor="new-task-title">Task title</label>
+                    <input
+                      id="new-task-title"
+                      type="text"
+                      className={
+                        taskTitleError ? 'input input--error' : 'input'
+                      }
+                      placeholder="e.g. Deploy a static website on AWS S3"
+                      value={taskTitle}
+                      onChange={(e) => {
+                        setTaskTitle(e.target.value)
+                        if (taskTitleError) setTaskTitleError(null)
+                      }}
+                      aria-invalid={Boolean(taskTitleError)}
+                      aria-describedby={
+                        taskTitleError ? 'new-task-title-error' : undefined
+                      }
+                      maxLength={200}
+                      disabled={isAddingTask}
+                      required
+                    />
+                    {taskTitleError && (
+                      <p
+                        id="new-task-title-error"
+                        className="field__error"
+                        role="alert"
+                      >
+                        {taskTitleError}
+                      </p>
+                    )}
+                  </div>
+                  <div className="field">
+                    <label htmlFor="new-task-instructions">
+                      <span>Instructions</span>
+                      <span className="field__optional">Optional</span>
+                    </label>
+                    <textarea
+                      id="new-task-instructions"
+                      className="textarea"
+                      placeholder="Steps, commands, expected output, or resource hints"
+                      value={taskInstructions}
+                      onChange={(e) => setTaskInstructions(e.target.value)}
+                      maxLength={10000}
+                      disabled={isAddingTask}
+                    />
+                  </div>
+                  <div>
+                    <button
+                      type="submit"
+                      id="instructor-add-task-btn"
+                      className="btn btn--subtle btn--sm"
+                      disabled={isAddingTask}
+                    >
+                      {isAddingTask ? 'Publishing…' : 'Publish task'}
+                    </button>
+                  </div>
+                </form>
+
+                {tasks.length === 0 ? (
+                  <div className="empty-state">
+                    <span className="empty-state__icon" aria-hidden="true">
+                      <IconClipboard size={20} />
+                    </span>
+                    <p className="empty-state__title">No tasks yet</p>
+                    <p className="empty-state__desc">
+                      Publish your first workshop step so learners can check it
+                      off and leave notes.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="stack stack--sm">
+                    {tasks.map((task, idx) => (
+                      <div key={task.id} className="row-item">
+                        <div className="row-item__top">
+                          <div className="snapshot-item__title-wrap">
+                            <span className="step-num-inline tabular">
+                              {String(idx + 1).padStart(2, '0')}
+                            </span>
+                            <span className="row-item__title">
+                              {task.title}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn-text btn-text--danger"
+                            disabled={busyKey === `del-task-${task.id}`}
+                            onClick={() => void handleDeleteTask(task.id)}
+                          >
+                            {busyKey === `del-task-${task.id}`
+                              ? 'Removing…'
+                              : 'Delete'}
+                          </button>
+                        </div>
+                        {task.instructions && (
+                          <p className="row-item__body">{task.instructions}</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
         </div>
+      )}
+
+      {/* HELP QUEUE SECTION */}
+      {activeSection === 'help' && (
+        <section className="panel" aria-labelledby="instructor-help-heading">
+          <div className="panel__header">
+            <div>
+              <h2 id="instructor-help-heading" className="panel__title">
+                Help Queue ({helpRequests.length})
+              </h2>
+              <p className="panel__subtitle">
+                Claim learner requests, ask for timed read-only access, or mark
+                them resolved.
+              </p>
+            </div>
+            <StatusBadge tone={openHelpCount > 0 ? 'warning' : 'neutral'}>
+              {openHelpCount} open · {claimedHelpCount} claimed
+            </StatusBadge>
+          </div>
+
+          {!selectedSession ? (
+            <div className="empty-state">
+              <span className="empty-state__icon" aria-hidden="true">
+                <IconChatBubble size={20} />
+              </span>
+              <p className="empty-state__title">No active session selected</p>
+              <p className="empty-state__desc">
+                Start or select a session to view learner help requests.
+              </p>
+            </div>
+          ) : helpRequests.length === 0 ? (
+            <div className="empty-state">
+              <span className="empty-state__icon" aria-hidden="true">
+                <IconChatBubble size={20} />
+              </span>
+              <p className="empty-state__title">Help queue is clear</p>
+              <p className="empty-state__desc">
+                When a participant requests assistance, it appears here with
+                their selected task.
+              </p>
+              <button
+                type="button"
+                className="btn btn--subtle btn--sm"
+                onClick={() => onSelectSection('home')}
+              >
+                Back to Home
+              </button>
+            </div>
+          ) : (
+            <div className="stack stack--sm">
+              {helpRequests.map((hr) => {
+                const latestGrant =
+                  latestGrantByParticipant[hr.participant_id] ?? null
+                const grantActive =
+                  latestGrant !== null &&
+                  isPermissionGrantCurrentlyActive(latestGrant, effectiveNowMs)
+
+                return (
+                  <div
+                    key={hr.id}
+                    className={
+                      hr.status === 'open'
+                        ? 'row-item row-item--attention'
+                        : 'row-item'
+                    }
+                  >
+                    <div className="row-item__top">
+                      <div className="cell-actions">
+                        <span
+                          className="help-row__author"
+                          title={hr.participant_id}
+                        >
+                          {resolveUserName(hr.participant_id)}
+                        </span>
+                        <StatusBadge
+                          tone={helpStatusTone(hr.status)}
+                          dot={hr.status === 'resolved'}
+                        >
+                          {hr.status}
+                        </StatusBadge>
+                        {hr.task_id && (
+                          <StatusBadge tone="neutral">
+                            {taskTitleById[hr.task_id] ?? shortId(hr.task_id)}
+                          </StatusBadge>
+                        )}
+                      </div>
+                      <span className="timestamp-text mono-text">
+                        {formatClockTime(hr.created_at)}
+                      </span>
+                    </div>
+
+                    <p className="row-item__body">{hr.message}</p>
+
+                    <div className="cell-actions">
+                      {hr.status === 'open' && (
+                        <button
+                          type="button"
+                          className="btn btn--subtle btn--sm"
+                          disabled={busyKey === `claim-${hr.id}`}
+                          onClick={() => void handleClaimHelp(hr.id)}
+                        >
+                          {busyKey === `claim-${hr.id}`
+                            ? 'Claiming…'
+                            : 'Claim'}
+                        </button>
+                      )}
+
+                      {grantActive && latestGrant ? (
+                        <button
+                          type="button"
+                          className="btn-text btn-text--accent"
+                          onClick={() => handleInspectGrant(latestGrant.id)}
+                        >
+                          <IconClock size={14} />
+                          <span>Open view</span>
+                          <span className="mono-text">
+                            {formatCountdown(
+                              latestGrant.expires_at,
+                              effectiveNowMs,
+                            )}
+                          </span>
+                        </button>
+                      ) : latestGrant?.status === 'requested' ? (
+                        <StatusBadge tone="warning">
+                          Permission pending
+                        </StatusBadge>
+                      ) : (
+                        hr.status !== 'resolved' && (
+                          <button
+                            type="button"
+                            className="btn-text"
+                            disabled={
+                              selectedSession.status !== 'active' ||
+                              busyKey === `perm-${hr.participant_id}`
+                            }
+                            onClick={() =>
+                              void handleRequestPermission(hr.participant_id)
+                            }
+                          >
+                            Request read-only
+                          </button>
+                        )
+                      )}
+
+                      {hr.status !== 'resolved' && (
+                        <button
+                          type="button"
+                          className="btn-text"
+                          disabled={busyKey === `resolve-${hr.id}`}
+                          onClick={() => void handleResolveHelp(hr.id)}
+                        >
+                          {busyKey === `resolve-${hr.id}`
+                            ? 'Resolving…'
+                            : 'Mark resolved'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* AUDIT & PERMISSIONS SECTION */}
+      {activeSection === 'audit' && (
+        <div className="dashboard-grid dashboard-grid--two">
+          <section
+            className="panel"
+            aria-labelledby="instructor-grants-heading"
+          >
+            <div className="panel__header">
+              <div>
+                <h2 id="instructor-grants-heading" className="panel__title">
+                  Permission Grants ({grants.length})
+                </h2>
+                <p className="panel__subtitle">
+                  Timed 15-minute read-only grants approved by learners.
+                </p>
+              </div>
+            </div>
+
+            {grants.length === 0 ? (
+              <div className="empty-state">
+                <span className="empty-state__icon" aria-hidden="true">
+                  <IconShield size={20} />
+                </span>
+                <p className="empty-state__title">No permission requests yet</p>
+                <p className="empty-state__desc">
+                  Request read-only access from any participant row on Home or
+                  in the Help Queue.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn--subtle btn--sm"
+                  onClick={() => onSelectSection('home')}
+                >
+                  View Participant Progress
+                </button>
+              </div>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table responsive-table">
+                  <thead>
+                    <tr>
+                      <th>Participant</th>
+                      <th>Status</th>
+                      <th>Time</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {grants.map((grant) => {
+                      const active = isPermissionGrantCurrentlyActive(
+                        grant,
+                        effectiveNowMs,
+                      )
+                      const displayStatus =
+                        grant.status === 'approved' && !active
+                          ? 'expired'
+                          : grant.status
+
+                      return (
+                        <tr key={grant.id}>
+                          <td
+                            className="cell-primary"
+                            data-label="Participant"
+                            title={grant.participant_id}
+                          >
+                            {resolveUserName(grant.participant_id)}
+                          </td>
+                          <td data-label="Status">
+                            <StatusBadge
+                              tone={grantStatusTone(displayStatus)}
+                              dot={displayStatus === 'approved'}
+                            >
+                              {displayStatus}
+                            </StatusBadge>
+                          </td>
+                          <td className="cell-mono tabular" data-label="Time">
+                            {active ? (
+                              <span className="countdown-pill countdown-pill--compact mono-text">
+                                <IconClock size={13} />
+                                {formatCountdown(
+                                  grant.expires_at,
+                                  effectiveNowMs,
+                                )}
+                              </span>
+                            ) : grant.decided_at ? (
+                              formatClockTime(grant.decided_at)
+                            ) : (
+                              formatClockTime(grant.requested_at)
+                            )}
+                          </td>
+                          <td data-label="Action">
+                            {active ? (
+                              <button
+                                type="button"
+                                className="btn-text btn-text--accent"
+                                onClick={() => handleInspectGrant(grant.id)}
+                              >
+                                Open view
+                              </button>
+                            ) : (
+                              <span className="muted-copy">
+                                {formatGrantScope(grant.scope)}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="panel" aria-labelledby="instructor-audit-heading">
+            <div className="panel__header">
+              <div>
+                <h2 id="instructor-audit-heading" className="panel__title">
+                  Session Audit Log ({auditLog.length})
+                </h2>
+                <p className="panel__subtitle">
+                  Immutable record of joins, help requests, and permission
+                  transitions.
+                </p>
+              </div>
+            </div>
+
+            {auditLog.length === 0 ? (
+              <div className="empty-state">
+                <span className="empty-state__icon" aria-hidden="true">
+                  <IconClipboard size={20} />
+                </span>
+                <p className="empty-state__title">No audit entries yet</p>
+                <p className="empty-state__desc">
+                  Session joins, help requests, and permission actions are
+                  recorded here automatically.
+                </p>
+              </div>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table responsive-table">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Event</th>
+                      <th>Actor</th>
+                      <th>Target</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {auditLog.map((entry) => (
+                      <tr key={entry.id}>
+                        <td className="cell-mono tabular" data-label="Time">
+                          {formatClockTime(entry.created_at)}
+                        </td>
+                        <td className="cell-primary" data-label="Event">
+                          {entry.action}
+                        </td>
+                        <td data-label="Actor" title={entry.actor_id}>
+                          {resolveUserName(entry.actor_id)}
+                        </td>
+                        <td
+                          data-label="Target"
+                          title={entry.target_id ?? undefined}
+                        >
+                          {formatAuditTarget(entry)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* Workspace Boundary Panel (shows active read-only snapshot whenever inspecting, plus honest disclosure on Audit) */}
+      {(inspectedSnapshot || activeSection === 'audit') && (
+        <WorkspaceBoundaryPanel
+          role="instructor"
+          permissionState={boundaryPermissionState}
+          activeSnapshot={inspectedSnapshot}
+          nowMs={effectiveNowMs}
+          onCloseSnapshot={() => {
+            if (resolvedInspectedGrantId) {
+              setDismissedGrantId(resolvedInspectedGrantId)
+            }
+            setInspectedGrant(null)
+          }}
+        />
       )}
     </div>
   )

@@ -23,6 +23,7 @@ Instructors run live sessions, distribute tasks, track participant progress, and
    - Never deploy anything (`aws amplifygen3 deploy`, etc.).
 5. **Modular workspace boundary.**
    - Keep the workspace system modular and separate from the core app behind a `WorkspaceProvider`-style boundary (`src/workspace/`) so real workspace environments can plug in later without refactoring core session/auth/task flows.
+6. **Design system compliance.** Read `DESIGN.md` at the repo root before any UI work.
 
 ## Tech Stack
 

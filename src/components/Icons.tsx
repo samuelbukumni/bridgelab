@@ -15,15 +15,144 @@ export function BrandLogoMark({ size = 28, ...props }: IconProps) {
       {...props}
     >
       <path
-        d="M5 7.5H12.2C14.7 7.5 16.4 8.9 16.4 11.1C16.4 12.7 15.4 13.8 13.9 14.3C15.8 14.8 17 16.2 17 18.1C17 20.6 15.1 22.5 12.3 22.5H5V7.5ZM8.2 13.2H11.6C12.7 13.2 13.4 12.6 13.4 11.6C13.4 10.6 12.7 10 11.6 10H8.2V13.2ZM8.2 19.9H11.9C13.1 19.9 13.9 19.2 13.9 18.1C13.9 16.9 13.1 16.2 11.9 16.2H8.2V19.9Z"
-        fill="#F5A524"
+        d="M4 23H28"
+        stroke="#C6F135"
+        strokeWidth="2.4"
+        strokeLinecap="round"
       />
       <path
-        d="M19.2 10.4C20.1 8.8 21.6 8 23.4 8C25.8 8 27.4 9.5 27.4 11.6C27.4 13 26.6 14 25.3 14.5C26.9 15 27.8 16.3 27.8 18.1C27.8 20.5 26 22.2 23.3 22.2C21.3 22.2 19.7 21.2 19 19.6"
-        stroke="#F5F1E8"
-        strokeWidth="2.6"
+        d="M6.5 23C6.5 14.5 10.8 9 16 9C21.2 9 25.5 14.5 25.5 23"
+        stroke="#C6F135"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+      />
+      <path
+        d="M11 23V12.5M16 23V9.5M21 23V12.5"
+        stroke="#C6F135"
+        strokeWidth="1.85"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
+export function IconHome({ size = 18, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      {...props}
+    >
+      <path
+        d="M3.25 9.25L10 3.5L16.75 9.25V16C16.75 16.69 16.19 17.25 15.5 17.25H12.25V12.25H7.75V17.25H4.5C3.81 17.25 3.25 16.69 3.25 16V9.25Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+export function IconSessions({ size = 18, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      {...props}
+    >
+      <rect
+        x="2.75"
+        y="4"
+        width="14.5"
+        height="11.5"
+        rx="2.25"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+      <path
+        d="M6.5 17.25H13.5M6.75 8.5L9 10.25L6.75 12M10.5 12H13.25"
+        stroke="currentColor"
+        strokeWidth="1.6"
         strokeLinecap="round"
         strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+export function IconCalendar({ size = 16, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      {...props}
+    >
+      <rect
+        x="3"
+        y="4.5"
+        width="14"
+        height="12.5"
+        rx="2.25"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+      <path
+        d="M6.75 2.75V5.5M13.25 2.75V5.5M3.25 8.5H16.75"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
+export function IconCheckCircle({ size = 18, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      {...props}
+    >
+      <circle cx="10" cy="10" r="8" fill="currentColor" />
+      <path
+        d="M6.5 10.2L8.9 12.6L13.7 7.6"
+        stroke="#0E0F11"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+export function IconCircle({ size = 18, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      {...props}
+    >
+      <circle
+        cx="10"
+        cy="10"
+        r="7.25"
+        stroke="currentColor"
+        strokeWidth="1.6"
       />
     </svg>
   )

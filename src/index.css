@@ -1,40 +1,44 @@
 :root {
-  /* Core warm charcoal palette */
-  --bg-canvas: #101216;
-  --bg-surface: #16181f;
-  --bg-surface-2: #1c1f28;
-  --bg-inset: #12141a;
+  /* Core matte charcoal palette (DESIGN.md) */
+  --bg-canvas: #0e0f11;
+  --bg-surface: #17191d;
+  --bg-surface-2: #1e2126;
+  --bg-inset: #121417;
 
-  /* Ink hierarchy (WCAG AA/AAA verified on #101216 and #16181F) */
-  --ink-primary: #f5f1e8;
-  --ink-secondary: #d4cec5;
-  --ink-muted: #a8a29a;
+  /* Ink hierarchy */
+  --ink-primary: #f4f4f0;
+  --ink-secondary: #d4d6d2;
+  --ink-muted: #9ba1a6;
 
   /* Crisp 1px borders */
   --border-subtle: rgba(255, 255, 255, 0.07);
   --border-default: rgba(255, 255, 255, 0.11);
   --border-strong: rgba(255, 255, 255, 0.18);
 
-  /* Single warm amber accent */
-  --accent: #f5a524;
-  --accent-hover: #f7b33d;
-  --accent-ink: #141008;
-  --accent-soft: rgba(245, 165, 36, 0.11);
-  --accent-border: rgba(245, 165, 36, 0.28);
+  /* Single electric lime accent (always dark #0E0F11 ink on lime fills) */
+  --accent: #c6f135;
+  --accent-hover: #d4f755;
+  --accent-ink: #0e0f11;
+  --accent-soft: rgba(198, 241, 53, 0.12);
+  --accent-border: rgba(198, 241, 53, 0.28);
 
-  /* Muted, small status indicators */
-  --status-ok: #5ec288;
-  --status-neutral-bg: #1c1f28;
-  --status-neutral-ink: #d4cec5;
+  /* Semantic status tokens (charcoal + lime + destructive red only) */
+  --status-ok: #c6f135;
+  --status-neutral-bg: #1e2126;
+  --status-neutral-ink: #d4d6d2;
   --status-neutral-border: rgba(255, 255, 255, 0.08);
 
-  --status-attention-bg: rgba(245, 165, 36, 0.11);
-  --status-attention-ink: #f5a524;
-  --status-attention-border: rgba(245, 165, 36, 0.28);
+  --status-attention-bg: rgba(198, 241, 53, 0.12);
+  --status-attention-ink: #c6f135;
+  --status-attention-border: rgba(198, 241, 53, 0.28);
 
-  --status-danger-bg: rgba(229, 83, 83, 0.11);
-  --status-danger-ink: #f5a3a3;
-  --status-danger-border: rgba(229, 83, 83, 0.28);
+  /* Destructive danger ONLY for end/revoke/decline/delete */
+  --danger: #e5484d;
+  --danger-hover: #f05a5f;
+  --danger-ink: #ffffff;
+  --status-danger-bg: rgba(229, 72, 77, 0.12);
+  --status-danger-ink: #f78c8f;
+  --status-danger-border: rgba(229, 72, 77, 0.3);
 
   /* 8pt spacing scale */
   --space-1: 8px;
@@ -50,21 +54,23 @@
 
   /* Container & geometry */
   --container-max: 1200px;
+  --sidebar-width: 240px;
   --radius-xs: 6px;
   --radius-sm: 8px;
-  --radius-card: 12px;
+  --radius-md: 10px;
+  --radius-card: 14px;
   --radius-pill: 999px;
 
-  /* Soft, rare elevation */
-  --shadow-soft: 0 12px 32px rgba(0, 0, 0, 0.28);
-  --shadow-window: 0 28px 72px rgba(0, 0, 0, 0.46), 0 2px 8px rgba(0, 0, 0, 0.24);
+  /* Restrained elevation */
+  --shadow-soft: 0 12px 32px rgba(0, 0, 0, 0.32);
+  --shadow-window: 0 28px 72px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.28);
 
   /* Motion */
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --dur-fast: 150ms;
   --dur-base: 220ms;
 
-  /* Typography — Inter primary; mono strictly for join codes & timestamps */
+  /* Typography — Inter primary; mono strictly for join codes, timestamps, snippets */
   --font-sans: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont,
     'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas,
@@ -164,7 +170,7 @@ select {
 }
 
 ::selection {
-  background: rgba(245, 165, 36, 0.28);
+  background: rgba(198, 241, 53, 0.28);
   color: var(--ink-primary);
 }
 
