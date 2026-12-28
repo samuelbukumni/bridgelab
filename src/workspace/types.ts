@@ -29,6 +29,7 @@ export type WorkspaceCapability =
 export interface WorkspaceAssistanceSnapshot {
   readonly grant: PermissionGrantRow
   readonly participantId: string
+  readonly participantName?: string
   readonly tasks: readonly TaskRow[]
   readonly progressByTaskId: Readonly<Record<string, TaskProgressRow>>
   readonly helpRequests: readonly HelpRequestRow[]

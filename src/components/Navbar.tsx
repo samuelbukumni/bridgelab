@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { signOutUser, useAuthSession } from '../lib/auth'
+import { resolveUserDisplayName } from '../lib/format'
 import { Link } from '../lib/router'
 import { useRouter } from '../lib/router-context'
 
@@ -12,8 +13,14 @@ export function Navbar() {
     setIsSigningOut(true)
     await signOutUser()
     setIsSigningOut(false)
-    navigate('/')
+    navigate('/', { replace: true })
   }
+
+  const userName = data ? resolveUserDisplayName(data.user) : ''
+  const userEmail = data?.user.email?.trim() ?? ''
+  const showSeparateEmail = Boolean(
+    userEmail && userName.toLowerCase() !== userEmail.toLowerCase(),
+  )
 
   return (
     <header className="site-header">
@@ -39,6 +46,15 @@ export function Navbar() {
 
           {data ? (
             <>
+              <div
+                className="user-chip"
+                title={userEmail ? `${userName} (${userEmail})` : userName}
+              >
+                <span className="user-chip__text">{userName}</span>
+                {showSeparateEmail && (
+                  <span className="user-chip__sub">{userEmail}</span>
+                )}
+              </div>
               <Link
                 to="/app"
                 id="nav-open-app"

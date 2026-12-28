@@ -32,6 +32,7 @@ export type PermissionDecision = 'approve' | 'deny'
 export type AuditAction =
   | 'session.created'
   | 'session.joined'
+  | 'progress.updated'
   | 'help.requested'
   | 'help.resolved'
   | 'permission.requested'
@@ -56,6 +57,7 @@ export interface ProfileInsert {
 }
 
 export interface ProfileUpdate {
+  id?: string
   display_name?: string
 }
 
@@ -140,6 +142,8 @@ export interface TaskProgressInsert {
 }
 
 export interface TaskProgressUpdate {
+  task_id?: string
+  user_id?: string
   status?: TaskProgressStatus
   note?: string
 }
@@ -254,6 +258,7 @@ export type BridgeLabDatabase = {
           updated_at?: string
         }
         Update: {
+          id?: string
           display_name?: string
         }
         Relationships: []
@@ -363,6 +368,8 @@ export type BridgeLabDatabase = {
           updated_at?: string
         }
         Update: {
+          task_id?: string
+          user_id?: string
           status?: TaskProgressStatus
           note?: string
         }

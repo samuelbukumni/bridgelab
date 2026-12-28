@@ -5,11 +5,16 @@ import {
   signOutUser,
   useAuthSession,
 } from '../lib/auth'
-import { formatClockTime, formatShortDateTime } from '../lib/format'
+import {
+  formatClockTime,
+  formatShortDateTime,
+  resolveUserDisplayName,
+} from '../lib/format'
 import { dataApiConfig } from '../lib/postgrest'
 import { Link } from '../lib/router'
 import { useRouter } from '../lib/router-context'
 import {
+  listMyMemberships,
   listMySessions,
   upsertOwnProfile,
   type PublicSession,
@@ -22,12 +27,34 @@ import { ParticipantDashboard } from './ParticipantDashboard'
 type DashboardRoleView = 'instructor' | 'participant'
 
 const JOIN_CODE_STORAGE_PREFIX = 'bridgelab:one-time-join-code:'
+const PERSPECTIVE_STORAGE_PREFIX = 'bridgelab:perspective:'
 
 function resolveRoleView(pathname: string): DashboardRoleView {
   if (pathname === '/app/participant') {
     return 'participant'
   }
   return 'instructor'
+}
+
+function readStoredPerspective(userId: string): DashboardRoleView | null {
+  if (!userId || typeof window === 'undefined') return null
+  try {
+    const value = window.localStorage.getItem(
+      `${PERSPECTIVE_STORAGE_PREFIX}${userId}`,
+    )
+    return value === 'instructor' || value === 'participant' ? value : null
+  } catch {
+    return null
+  }
+}
+
+function writeStoredPerspective(userId: string, role: DashboardRoleView): void {
+  if (!userId || typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(`${PERSPECTIVE_STORAGE_PREFIX}${userId}`, role)
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
 }
 
 function readStoredJoinCodes(): Record<string, string> {
@@ -64,13 +91,20 @@ export function ProtectedAppShell() {
   >(readStoredJoinCodes)
 
   const profileSyncedUserIdRef = useRef<string | null>(null)
+  const signingOutRef = useRef(false)
 
   const activeRole = resolveRoleView(pathname)
   const hasRetryableError = !data && isAuthRetryableFetchError(error)
   const isCheckingSession = isPending && likelySignedIn !== false
+  const currentUserId = data?.user?.id ?? ''
 
   useEffect(() => {
-    if (!isCheckingSession && !hasRetryableError && !data) {
+    if (
+      !signingOutRef.current &&
+      !isCheckingSession &&
+      !hasRetryableError &&
+      !data
+    ) {
       const nextParam = encodeURIComponent(pathname || '/app')
       navigate(`/sign-in?reason=auth-required&next=${nextParam}`, {
         replace: true,
@@ -78,25 +112,64 @@ export function ProtectedAppShell() {
     }
   }, [data, hasRetryableError, isCheckingSession, navigate, pathname])
 
-  // Ensure the signed-in user has a profile row once per session when backend is configured
+  // Ensure the signed-in user has an up-to-date profile row with display name from auth metadata
   useEffect(() => {
     if (!data?.user?.id || !dataApiConfig.isConfigured) return
     if (profileSyncedUserIdRef.current === data.user.id) return
-    profileSyncedUserIdRef.current = data.user.id
-    const displayName = (
-      data.user.name ||
-      data.user.email?.split('@')[0] ||
-      'BridgeLab User'
-    ).trim()
-    if (displayName) {
-      void upsertOwnProfile(displayName)
+
+    let cancelled = false
+    const displayName = resolveUserDisplayName(data.user)
+    if (!displayName) return
+
+    void upsertOwnProfile(displayName, data.user.id).then((res) => {
+      if (!cancelled && res.ok) {
+        profileSyncedUserIdRef.current = data.user.id
+      }
+    })
+
+    return () => {
+      cancelled = true
     }
-  }, [data?.user?.email, data?.user?.id, data?.user?.name])
+  }, [data?.user])
+
+  // Resolve landing perspective on `/app`: prefer remembered per-user choice,
+  // otherwise match the user's most recent membership (instructor vs participant).
+  useEffect(() => {
+    if (!currentUserId || pathname !== '/app') {
+      return
+    }
+
+    const remembered = readStoredPerspective(currentUserId)
+    if (remembered) {
+      navigate(`/app/${remembered}`, { replace: true })
+      return
+    }
+
+    if (!dataApiConfig.isConfigured) {
+      navigate('/app/instructor', { replace: true })
+      return
+    }
+
+    let cancelled = false
+
+    void listMyMemberships(currentUserId).then((res) => {
+      if (cancelled) return
+      const latestRole: DashboardRoleView =
+        res.ok && res.data[0]?.role === 'participant'
+          ? 'participant'
+          : 'instructor'
+      navigate(`/app/${latestRole}`, { replace: true })
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [currentUserId, navigate, pathname])
 
   const sessionsPoll = usePolling<PublicSession[]>(
     useCallback(() => listMySessions(), []),
     {
-      enabled: Boolean(data?.user?.id),
+      enabled: Boolean(currentUserId),
       intervalMs: 4000,
     },
   )
@@ -105,7 +178,6 @@ export function ProtectedAppShell() {
     () => sessionsPoll.data ?? [],
     [sessionsPoll.data],
   )
-  const currentUserId = data?.user?.id ?? ''
 
   const instructorSessions = useMemo(
     () => allSessions.filter((s) => s.instructor_id === currentUserId),
@@ -175,10 +247,12 @@ export function ProtectedAppShell() {
   const handleSignOut = async () => {
     setSignOutError(null)
     setIsSigningOut(true)
+    signingOutRef.current = true
     const result = await signOutUser()
     setIsSigningOut(false)
 
     if (result.error) {
+      signingOutRef.current = false
       setSignOutError(result.error)
       return
     }
@@ -260,7 +334,28 @@ export function ProtectedAppShell() {
     )
   }
 
-  const displayName = data.user.name || data.user.email || 'Signed-in user'
+  if (pathname === '/app') {
+    return (
+      <div className="page-shell">
+        <main className="gate-main">
+          <div className="gate-card" role="status" aria-live="polite">
+            <p className="mono-label mono-label--accent">BridgeLab</p>
+            <h1>Loading your workspace…</h1>
+            <p className="gate-card__text">
+              Opening the perspective matching your most recent session
+              membership.
+            </p>
+          </div>
+        </main>
+      </div>
+    )
+  }
+
+  const displayName = resolveUserDisplayName(data.user)
+  const userEmail = data.user.email?.trim() ?? ''
+  const showSeparateEmail = Boolean(
+    userEmail && displayName.toLowerCase() !== userEmail.toLowerCase(),
+  )
   const sidebarSessions =
     activeRole === 'instructor' ? instructorSessions : participantSessions
   const activeSession =
@@ -304,6 +399,9 @@ export function ProtectedAppShell() {
                 <Link
                   to="/app/instructor"
                   id="switch-role-instructor"
+                  onClick={() =>
+                    writeStoredPerspective(currentUserId, 'instructor')
+                  }
                   className={
                     activeRole === 'instructor'
                       ? 'role-switcher__tab role-switcher__tab--active'
@@ -315,6 +413,9 @@ export function ProtectedAppShell() {
                 <Link
                   to="/app/participant"
                   id="switch-role-participant"
+                  onClick={() =>
+                    writeStoredPerspective(currentUserId, 'participant')
+                  }
                   className={
                     activeRole === 'participant'
                       ? 'role-switcher__tab role-switcher__tab--active'
@@ -435,9 +536,15 @@ export function ProtectedAppShell() {
               <div className="app-topbar__right">
                 <div
                   className="user-chip"
-                  title={data.user.email || displayName}
+                  id="app-user-chip"
+                  title={
+                    userEmail ? `${displayName} (${userEmail})` : displayName
+                  }
                 >
                   <span className="user-chip__text">{displayName}</span>
+                  {showSeparateEmail && (
+                    <span className="user-chip__sub">{userEmail}</span>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -485,6 +592,7 @@ export function ProtectedAppShell() {
               {activeRole === 'instructor' ? (
                 <InstructorDashboard
                   currentUserId={currentUserId}
+                  currentUserEmail={userEmail || null}
                   sessions={instructorSessions}
                   selectedSession={activeInstructorSession}
                   onSelectSession={setSelectedInstructorSessionId}

@@ -54,20 +54,27 @@ export async function getOwnProfile(): Promise<DataResult<ProfileRow | null>> {
 
 export async function upsertOwnProfile(
   displayName: string,
+  userId?: string,
 ): Promise<DataResult<ProfileRow>> {
   const client = getPostgrestClient()
   if (!client) {
     return notConnectedResult('Profile update')
   }
 
-  const trimmed = displayName.trim()
+  const trimmed = displayName.trim().slice(0, 120)
   if (!trimmed) {
     return errorResult(new Error('Display name cannot be empty.'), 'INVALID_INPUT')
   }
 
   const { data, error } = await client
     .from('profiles')
-    .upsert({ display_name: trimmed }, { onConflict: 'id' })
+    .upsert(
+      {
+        ...(userId ? { id: userId } : {}),
+        display_name: trimmed,
+      },
+      { onConflict: 'id' },
+    )
     .select('id, display_name, created_at, updated_at')
     .single()
 
@@ -76,6 +83,67 @@ export async function upsertOwnProfile(
   }
 
   return okResult(data)
+}
+
+/**
+ * Fetches display-name profiles for a list of user IDs visible to the caller
+ * under PostgreSQL RLS (own profile + members/instructors of shared sessions).
+ */
+export async function listProfilesByIds(
+  userIds: readonly string[],
+): Promise<DataResult<ProfileRow[]>> {
+  const client = getPostgrestClient()
+  if (!client) {
+    return notConnectedResult('Profile lookup')
+  }
+
+  const uniqueIds = Array.from(
+    new Set(userIds.map((id) => id.trim()).filter(Boolean)),
+  )
+  if (uniqueIds.length === 0) {
+    return okResult([])
+  }
+
+  const { data, error } = await client
+    .from('profiles')
+    .select('id, display_name, created_at, updated_at')
+    .in('id', uniqueIds)
+
+  if (error) {
+    return errorResult(error)
+  }
+
+  return okResult(data ?? [])
+}
+
+/**
+ * Lists the signed-in user's own session memberships ordered by most recent
+ * `joined_at` first, used to determine their default dashboard perspective.
+ */
+export async function listMyMemberships(
+  userId: string,
+): Promise<DataResult<SessionMemberRow[]>> {
+  const client = getPostgrestClient()
+  if (!client) {
+    return notConnectedResult('Session membership listing')
+  }
+
+  if (!userId) {
+    return okResult([])
+  }
+
+  const { data, error } = await client
+    .from('session_members')
+    .select('session_id, user_id, role, joined_at, last_seen_at')
+    .eq('user_id', userId)
+    .order('joined_at', { ascending: false })
+    .limit(50)
+
+  if (error) {
+    return errorResult(error)
+  }
+
+  return okResult(data ?? [])
 }
 
 /**

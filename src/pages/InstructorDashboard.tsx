@@ -4,6 +4,7 @@ import type {
   AuditLogRow,
   HelpRequestRow,
   PermissionGrantRow,
+  ProfileRow,
   PublicSession,
   SessionMemberRow,
   TaskProgressRow,
@@ -13,7 +14,7 @@ import {
   formatClockTime,
   formatCountdown,
   formatRelativeAge,
-  formatShortDateTime,
+  formatUserLabel,
   isPresenceOnline,
   shortId,
 } from '../lib/format'
@@ -31,6 +32,7 @@ import {
 import { errorResult, okResult, type DataResult } from '../lib/postgrest'
 import {
   createSession,
+  listProfilesByIds,
   listSessionMembers,
   sendHeartbeat,
   updateSession,
@@ -50,6 +52,7 @@ import { WorkspaceBoundaryPanel } from '../workspace/WorkspaceBoundaryPanel'
 
 interface InstructorDashboardProps {
   currentUserId: string
+  currentUserEmail: string | null
   sessions: readonly PublicSession[]
   selectedSession: PublicSession | null
   onSelectSession: (sessionId: string) => void
@@ -66,6 +69,7 @@ interface InstructorSessionBundle {
   helpRequests: HelpRequestRow[]
   grants: PermissionGrantRow[]
   auditLog: AuditLogRow[]
+  profiles: ProfileRow[]
 }
 
 type InstructorTab = 'overview' | 'help' | 'permissions'
@@ -110,6 +114,7 @@ function progressTone(status: TaskProgressRow['status']): BadgeTone {
 
 export function InstructorDashboard({
   currentUserId,
+  currentUserEmail,
   sessions,
   selectedSession,
   onSelectSession,
@@ -138,9 +143,11 @@ export function InstructorDashboard({
     sessionId: string
     grantId: string
   } | null>(null)
+  const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0)
 
   const sessionId = selectedSession?.id ?? null
   const nowMs = useNowTick(Boolean(sessionId), 1000)
+  const effectiveNowMs = nowMs + serverClockOffsetMs
 
   const copiedCode = copiedCodeForSession === sessionId
   const inspectedGrantId =
@@ -173,21 +180,39 @@ export function InstructorDashboard({
       return firstFailure
     }
 
+    const members = membersRes.ok ? membersRes.data : []
     const tasks = tasksRes.ok ? tasksRes.data : []
-    const progressRes = await listTaskProgress(tasks.map((t) => t.id))
+    const helpRequests = helpRes.ok ? helpRes.data : []
+    const grants = grantsRes.ok ? grantsRes.data : []
+    const auditLog = auditRes.ok ? auditRes.data : []
+
+    const referencedUserIds = [
+      currentUserId,
+      ...members.map((m) => m.user_id),
+      ...helpRequests.map((h) => h.participant_id),
+      ...grants.flatMap((g) => [g.participant_id, g.instructor_id]),
+      ...auditLog.map((a) => a.actor_id),
+    ]
+
+    const [progressRes, profilesRes] = await Promise.all([
+      listTaskProgress(tasks.map((t) => t.id)),
+      listProfilesByIds(referencedUserIds),
+    ])
+
     if (!progressRes.ok) {
       return progressRes
     }
 
     return okResult({
-      members: membersRes.ok ? membersRes.data : [],
+      members,
       tasks,
       progress: progressRes.data,
-      helpRequests: helpRes.ok ? helpRes.data : [],
-      grants: grantsRes.ok ? grantsRes.data : [],
-      auditLog: auditRes.ok ? auditRes.data : [],
+      helpRequests,
+      grants,
+      auditLog,
+      profiles: profilesRes.ok ? profilesRes.data : [],
     })
-  }, [sessionId])
+  }, [currentUserId, sessionId])
 
   const poll = usePolling<InstructorSessionBundle>(fetchSessionBundle, {
     enabled: Boolean(sessionId),
@@ -195,16 +220,44 @@ export function InstructorDashboard({
     resetKey: sessionId,
   })
 
-  // Send instructor heartbeat every 20s while viewing an active session
+  // Send instructor heartbeat every 20s (and on tab focus) while viewing an active session,
+  // and use the authoritative DB timestamp to calibrate against client clock skew.
   useEffect(() => {
     if (!sessionId || selectedSession?.status !== 'active') return
-    void sendHeartbeat(sessionId)
+
+    let cancelled = false
+    const beat = async () => {
+      const res = await sendHeartbeat(sessionId)
+      if (cancelled || !res.ok) return
+      const serverTs = Date.parse(res.data.lastSeenAt)
+      if (Number.isFinite(serverTs)) {
+        setServerClockOffsetMs(serverTs - Date.now())
+      }
+    }
+
+    void beat()
+
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void sendHeartbeat(sessionId)
+        void beat()
       }
     }, 20_000)
-    return () => window.clearInterval(timer)
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void beat()
+      }
+    }
+
+    document.addEventListener('visibilitychange', onFocusOrVisible)
+    window.addEventListener('focus', onFocusOrVisible)
+
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onFocusOrVisible)
+      window.removeEventListener('focus', onFocusOrVisible)
+    }
   }, [selectedSession?.status, sessionId])
 
   const bundle = poll.data
@@ -224,6 +277,25 @@ export function InstructorDashboard({
   const grants = useMemo(() => bundle?.grants ?? [], [bundle?.grants])
   const auditLog = useMemo(() => bundle?.auditLog ?? [], [bundle?.auditLog])
 
+  const profilesById = useMemo(() => {
+    const map: Record<string, ProfileRow> = {}
+    for (const profile of bundle?.profiles ?? []) {
+      map[profile.id] = profile
+    }
+    return map
+  }, [bundle?.profiles])
+
+  const resolveUserName = useCallback(
+    (userId: string) =>
+      formatUserLabel(
+        userId,
+        profilesById,
+        userId === currentUserId ? currentUserEmail : null,
+        10,
+      ),
+    [currentUserEmail, currentUserId, profilesById],
+  )
+
   const taskTitleById = useMemo(() => {
     const map: Record<string, string> = {}
     for (const t of tasks) {
@@ -231,6 +303,39 @@ export function InstructorDashboard({
     }
     return map
   }, [tasks])
+
+  const formatAuditTarget = useCallback(
+    (entry: AuditLogRow): string => {
+      if (entry.target_id) {
+        if (profilesById[entry.target_id] || entry.target_id === currentUserId) {
+          return resolveUserName(entry.target_id)
+        }
+        if (taskTitleById[entry.target_id]) {
+          return taskTitleById[entry.target_id]
+        }
+        if (selectedSession && entry.target_id === selectedSession.id) {
+          return selectedSession.title
+        }
+      }
+
+      if (
+        entry.metadata &&
+        typeof entry.metadata === 'object' &&
+        !Array.isArray(entry.metadata)
+      ) {
+        const meta = entry.metadata as Record<string, unknown>
+        if (typeof meta.participant_id === 'string' && meta.participant_id) {
+          return resolveUserName(meta.participant_id)
+        }
+        if (typeof meta.task_id === 'string' && taskTitleById[meta.task_id]) {
+          return taskTitleById[meta.task_id]
+        }
+      }
+
+      return entry.target_id ? shortId(entry.target_id, 10) : '—'
+    },
+    [currentUserId, profilesById, resolveUserName, selectedSession, taskTitleById],
+  )
 
   const progressByUser = useMemo(() => {
     const map: Record<string, Record<string, TaskProgressRow>> = {}
@@ -255,9 +360,10 @@ export function InstructorDashboard({
 
   const onlineParticipantsCount = useMemo(
     () =>
-      participants.filter((p) => isPresenceOnline(p.last_seen_at, nowMs))
-        .length,
-    [nowMs, participants],
+      participants.filter((p) =>
+        isPresenceOnline(p.last_seen_at, effectiveNowMs),
+      ).length,
+    [effectiveNowMs, participants],
   )
   const openHelpCount = useMemo(
     () => helpRequests.filter((h) => h.status === 'open').length,
@@ -268,8 +374,13 @@ export function InstructorDashboard({
     [helpRequests],
   )
   const activeGrants = useMemo(
-    () => grants.filter((g) => isPermissionGrantCurrentlyActive(g, nowMs)),
-    [grants, nowMs],
+    () =>
+      grants.filter((g) => isPermissionGrantCurrentlyActive(g, effectiveNowMs)),
+    [effectiveNowMs, grants],
+  )
+  const pendingGrantsCount = useMemo(
+    () => grants.filter((g) => g.status === 'requested').length,
+    [grants],
   )
 
   const inspectedSnapshot: WorkspaceAssistanceSnapshot | null = useMemo(() => {
@@ -279,24 +390,35 @@ export function InstructorDashboard({
     return {
       grant,
       participantId: grant.participant_id,
+      participantName: resolveUserName(grant.participant_id),
       tasks,
       progressByTaskId: progressByUser[grant.participant_id] ?? {},
       helpRequests: helpRequests.filter(
         (h) => h.participant_id === grant.participant_id,
       ),
     }
-  }, [grants, helpRequests, inspectedGrantId, progressByUser, tasks])
+  }, [
+    grants,
+    helpRequests,
+    inspectedGrantId,
+    progressByUser,
+    resolveUserName,
+    tasks,
+  ])
 
   const boundaryPermissionState: WorkspacePermissionState = useMemo(() => {
     if (inspectedSnapshot) {
-      return isPermissionGrantCurrentlyActive(inspectedSnapshot.grant, nowMs)
+      return isPermissionGrantCurrentlyActive(
+        inspectedSnapshot.grant,
+        effectiveNowMs,
+      )
         ? 'approved'
         : inspectedSnapshot.grant.status
     }
     if (activeGrants.length > 0) return 'approved'
     if (grants.some((g) => g.status === 'requested')) return 'requested'
     return 'none'
-  }, [activeGrants.length, grants, inspectedSnapshot, nowMs])
+  }, [activeGrants.length, effectiveNowMs, grants, inspectedSnapshot])
 
   const handleCreateSession = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -434,7 +556,7 @@ export function InstructorDashboard({
       return
     }
     setActionSuccess(
-      `Requested read_only access from participant ${shortId(participantId)}. Waiting for their approval.`,
+      `Requested read_only access from ${resolveUserName(participantId)}. Waiting for their approval.`,
     )
     await poll.refresh()
   }
@@ -685,8 +807,14 @@ export function InstructorDashboard({
             <div className="kpi-cell">
               <span className="kpi-cell__label">Active Grants</span>
               <span className="kpi-cell__value">{activeGrants.length}</span>
-              <span className="kpi-cell__sub">
-                read_only · expires {formatShortDateTime(selectedSession.expires_at)}
+              <span className="kpi-cell__sub tabular">
+                {activeGrants.length === 1
+                  ? `read_only · ${formatCountdown(activeGrants[0].expires_at, effectiveNowMs)} left`
+                  : activeGrants.length > 1
+                    ? `read_only · ${activeGrants.length} active (15m window)`
+                    : pendingGrantsCount > 0
+                      ? `${pendingGrantsCount} pending participant approval`
+                      : 'read_only · 15m participant-approved'}
               </span>
             </div>
           </div>
@@ -793,7 +921,7 @@ export function InstructorDashboard({
                             {participants.map((member) => {
                               const online = isPresenceOnline(
                                 member.last_seen_at,
-                                nowMs,
+                                effectiveNowMs,
                               )
                               const userProgress =
                                 progressByUser[member.user_id] ?? {}
@@ -809,13 +937,16 @@ export function InstructorDashboard({
                                 latestGrant !== null &&
                                 isPermissionGrantCurrentlyActive(
                                   latestGrant,
-                                  nowMs,
+                                  effectiveNowMs,
                                 )
 
                               return (
                                 <tr key={member.user_id}>
-                                  <td className="cell-primary cell-mono">
-                                    {shortId(member.user_id, 12)}
+                                  <td
+                                    className="cell-primary"
+                                    title={member.user_id}
+                                  >
+                                    {resolveUserName(member.user_id)}
                                   </td>
                                   <td>
                                     <StatusBadge
@@ -824,7 +955,7 @@ export function InstructorDashboard({
                                     >
                                       {formatRelativeAge(
                                         member.last_seen_at,
-                                        nowMs,
+                                        effectiveNowMs,
                                       )}
                                     </StatusBadge>
                                   </td>
@@ -873,7 +1004,7 @@ export function InstructorDashboard({
                                             Inspect (
                                             {formatCountdown(
                                               latestGrant.expires_at,
-                                              nowMs,
+                                              effectiveNowMs,
                                             )}
                                             )
                                           </button>
@@ -1057,7 +1188,10 @@ export function InstructorDashboard({
                           latestGrantByParticipant[hr.participant_id] ?? null
                         const grantActive =
                           latestGrant !== null &&
-                          isPermissionGrantCurrentlyActive(latestGrant, nowMs)
+                          isPermissionGrantCurrentlyActive(
+                            latestGrant,
+                            effectiveNowMs,
+                          )
 
                         return (
                           <div key={hr.id} className="row-item">
@@ -1066,8 +1200,11 @@ export function InstructorDashboard({
                                 <StatusBadge tone={helpStatusTone(hr.status)}>
                                   {hr.status}
                                 </StatusBadge>
-                                <span className="cell-primary cell-mono">
-                                  {shortId(hr.participant_id, 12)}
+                                <span
+                                  className="cell-primary"
+                                  title={hr.participant_id}
+                                >
+                                  {resolveUserName(hr.participant_id)}
                                 </span>
                                 {hr.task_id && (
                                   <StatusBadge tone="neutral">
@@ -1126,7 +1263,7 @@ export function InstructorDashboard({
                                   Open read-only view (
                                   {formatCountdown(
                                     latestGrant.expires_at,
-                                    nowMs,
+                                    effectiveNowMs,
                                   )}
                                   )
                                 </button>
@@ -1206,7 +1343,7 @@ export function InstructorDashboard({
                             {grants.map((grant) => {
                               const active = isPermissionGrantCurrentlyActive(
                                 grant,
-                                nowMs,
+                                effectiveNowMs,
                               )
                               const displayStatus =
                                 grant.status === 'approved' && !active
@@ -1215,8 +1352,11 @@ export function InstructorDashboard({
 
                               return (
                                 <tr key={grant.id}>
-                                  <td className="cell-primary cell-mono">
-                                    {shortId(grant.participant_id, 10)}
+                                  <td
+                                    className="cell-primary"
+                                    title={grant.participant_id}
+                                  >
+                                    {resolveUserName(grant.participant_id)}
                                   </td>
                                   <td>
                                     <StatusBadge
@@ -1227,7 +1367,7 @@ export function InstructorDashboard({
                                   </td>
                                   <td className="cell-mono tabular">
                                     {active
-                                      ? `${formatCountdown(grant.expires_at, nowMs)} left`
+                                      ? `${formatCountdown(grant.expires_at, effectiveNowMs)} left`
                                       : grant.decided_at
                                         ? formatClockTime(grant.decided_at)
                                         : formatClockTime(grant.requested_at)}
@@ -1284,9 +1424,9 @@ export function InstructorDashboard({
                           No audit entries loaded
                         </p>
                         <p className="empty-state__desc">
-                          Session creation, participant joins, help requests,
-                          and every permission transition append an immutable
-                          row here.
+                          Session creation, participant joins, task progress
+                          updates, help requests, and every permission
+                          transition append an immutable row here.
                         </p>
                       </div>
                     ) : (
@@ -1309,13 +1449,11 @@ export function InstructorDashboard({
                                 <td className="cell-primary cell-mono">
                                   {entry.action}
                                 </td>
-                                <td className="cell-mono">
-                                  {shortId(entry.actor_id, 10)}
+                                <td title={entry.actor_id}>
+                                  {resolveUserName(entry.actor_id)}
                                 </td>
-                                <td className="cell-mono">
-                                  {entry.target_id
-                                    ? shortId(entry.target_id, 10)
-                                    : '—'}
+                                <td title={entry.target_id ?? undefined}>
+                                  {formatAuditTarget(entry)}
                                 </td>
                               </tr>
                             ))}
@@ -1335,7 +1473,7 @@ export function InstructorDashboard({
         role="instructor"
         permissionState={boundaryPermissionState}
         activeSnapshot={inspectedSnapshot}
-        nowMs={nowMs}
+        nowMs={effectiveNowMs}
         onCloseSnapshot={() => setInspectedGrant(null)}
       />
     </div>
