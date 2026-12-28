@@ -1,20 +1,65 @@
+import { useEffect } from 'react'
 import './App.css'
+import { RouterProvider } from './lib/router'
+import { useRouter } from './lib/router-context'
+import { LandingPage } from './pages/LandingPage'
+import { ProtectedAppShell } from './pages/ProtectedAppShell'
+import { SignInPage } from './pages/SignInPage'
+import { SignUpPage } from './pages/SignUpPage'
+
+function AppRoutes() {
+  const { pathname, navigate } = useRouter()
+
+  const isKnownRoute =
+    pathname === '/' ||
+    pathname === '/sign-in' ||
+    pathname === '/sign-up' ||
+    pathname === '/app' ||
+    pathname === '/app/instructor' ||
+    pathname === '/app/participant'
+
+  useEffect(() => {
+    if (!isKnownRoute) {
+      navigate('/', { replace: true })
+    }
+  }, [isKnownRoute, navigate])
+
+  useEffect(() => {
+    if (pathname === '/sign-in') {
+      document.title = 'Sign in · BridgeLab'
+    } else if (pathname === '/sign-up') {
+      document.title = 'Create account · BridgeLab'
+    } else if (pathname === '/app/participant') {
+      document.title = 'Participant Dashboard · BridgeLab'
+    } else if (pathname.startsWith('/app')) {
+      document.title = 'Instructor Dashboard · BridgeLab'
+    } else {
+      document.title = 'BridgeLab — Bridging the gap between learning and doing.'
+    }
+  }, [pathname])
+
+  if (pathname === '/sign-in') {
+    return <SignInPage />
+  }
+  if (pathname === '/sign-up') {
+    return <SignUpPage />
+  }
+  if (
+    pathname === '/app' ||
+    pathname === '/app/instructor' ||
+    pathname === '/app/participant'
+  ) {
+    return <ProtectedAppShell />
+  }
+
+  return <LandingPage />
+}
 
 function App() {
   return (
-    <main className="landing">
-      <p className="eyebrow">BridgeLab</p>
-      <h1>Bridging the gap between learning and doing.</h1>
-      <p className="lede">
-        Instructors run live technical sessions, distribute tasks, see who is
-        stuck, and request permission to help inside a participant's
-        workspace — without stopping the whole class.
-      </p>
-      <p className="status">
-        Early build for the AWS Amplify Your Ideas hackathon. Sessions,
-        tasks, progress and permission-based help are on the way.
-      </p>
-    </main>
+    <RouterProvider>
+      <AppRoutes />
+    </RouterProvider>
   )
 }
 
