@@ -273,3 +273,24 @@ export async function signOutUser(): Promise<{ error: string | null }> {
   }
   return { error: null }
 }
+
+/**
+ * Returns the active Better Auth JWT (`access_token`) for authenticating
+ * PostgREST Data API requests as the `authenticated` PostgreSQL role.
+ * Returns `null` when no backend is configured or no user session is active.
+ */
+export async function getAuthAccessToken(): Promise<string | null> {
+  if (!authClient) {
+    return null
+  }
+
+  try {
+    const { data, error } = await authClient.getSession()
+    if (error || !data.session?.access_token) {
+      return null
+    }
+    return data.session.access_token
+  } catch {
+    return null
+  }
+}
