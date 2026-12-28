@@ -1,147 +1,1343 @@
-import { StatusBadge } from '../components/StatusBadge'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { StatusBadge, type BadgeTone } from '../components/StatusBadge'
+import type {
+  AuditLogRow,
+  HelpRequestRow,
+  PermissionGrantRow,
+  PublicSession,
+  SessionMemberRow,
+  TaskProgressRow,
+  TaskRow,
+} from '../lib/database.types'
+import {
+  formatClockTime,
+  formatCountdown,
+  formatRelativeAge,
+  formatShortDateTime,
+  isPresenceOnline,
+  shortId,
+} from '../lib/format'
+import {
+  claimHelpRequest,
+  listSessionHelpRequests,
+  resolveHelpRequest,
+} from '../lib/help'
+import {
+  isPermissionGrantCurrentlyActive,
+  listSessionAuditLog,
+  listSessionPermissionGrants,
+  requestPermission,
+} from '../lib/permissions'
+import { errorResult, okResult, type DataResult } from '../lib/postgrest'
+import {
+  createSession,
+  listSessionMembers,
+  sendHeartbeat,
+  updateSession,
+} from '../lib/sessions'
+import {
+  createTask,
+  deleteTask,
+  listSessionTasks,
+  listTaskProgress,
+} from '../lib/tasks'
+import { useNowTick, usePolling } from '../lib/usePolling'
+import type {
+  WorkspaceAssistanceSnapshot,
+  WorkspacePermissionState,
+} from '../workspace/types'
 import { WorkspaceBoundaryPanel } from '../workspace/WorkspaceBoundaryPanel'
 
-export function InstructorDashboard() {
+interface InstructorDashboardProps {
+  currentUserId: string
+  sessions: readonly PublicSession[]
+  selectedSession: PublicSession | null
+  onSelectSession: (sessionId: string) => void
+  onSessionsChanged: () => Promise<void>
+  oneTimeJoinCode: string | null
+  onStoreJoinCode: (sessionId: string, code: string) => void
+  onDismissJoinCode: (sessionId: string) => void
+}
+
+interface InstructorSessionBundle {
+  members: SessionMemberRow[]
+  tasks: TaskRow[]
+  progress: TaskProgressRow[]
+  helpRequests: HelpRequestRow[]
+  grants: PermissionGrantRow[]
+  auditLog: AuditLogRow[]
+}
+
+type InstructorTab = 'overview' | 'help' | 'permissions'
+
+function helpStatusTone(status: HelpRequestRow['status']): BadgeTone {
+  switch (status) {
+    case 'open':
+      return 'warning'
+    case 'claimed':
+      return 'info'
+    case 'resolved':
+      return 'ready'
+  }
+}
+
+function grantStatusTone(status: PermissionGrantRow['status']): BadgeTone {
+  switch (status) {
+    case 'approved':
+      return 'ready'
+    case 'requested':
+      return 'warning'
+    case 'revoked':
+    case 'denied':
+      return 'danger'
+    case 'expired':
+      return 'neutral'
+  }
+}
+
+function progressTone(status: TaskProgressRow['status']): BadgeTone {
+  switch (status) {
+    case 'done':
+      return 'ready'
+    case 'in_progress':
+      return 'info'
+    case 'stuck':
+      return 'warning'
+    default:
+      return 'neutral'
+  }
+}
+
+export function InstructorDashboard({
+  currentUserId,
+  sessions,
+  selectedSession,
+  onSelectSession,
+  onSessionsChanged,
+  oneTimeJoinCode,
+  onStoreJoinCode,
+  onDismissJoinCode,
+}: InstructorDashboardProps) {
+  const [activeTab, setActiveTab] = useState<InstructorTab>('overview')
+  const [showCreateForm, setShowCreateForm] = useState(false)
+  const [newTitle, setNewTitle] = useState('')
+  const [newDescription, setNewDescription] = useState('')
+  const [isCreatingSession, setIsCreatingSession] = useState(false)
+
+  const [taskTitle, setTaskTitle] = useState('')
+  const [taskInstructions, setTaskInstructions] = useState('')
+  const [isAddingTask, setIsAddingTask] = useState(false)
+
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null)
+  const [busyKey, setBusyKey] = useState<string | null>(null)
+  const [copiedCodeForSession, setCopiedCodeForSession] = useState<
+    string | null
+  >(null)
+  const [inspectedGrant, setInspectedGrant] = useState<{
+    sessionId: string
+    grantId: string
+  } | null>(null)
+
+  const sessionId = selectedSession?.id ?? null
+  const nowMs = useNowTick(Boolean(sessionId), 1000)
+
+  const copiedCode = copiedCodeForSession === sessionId
+  const inspectedGrantId =
+    inspectedGrant?.sessionId === sessionId ? inspectedGrant.grantId : null
+
+  const fetchSessionBundle = useCallback(async (): Promise<
+    DataResult<InstructorSessionBundle>
+  > => {
+    if (!sessionId) {
+      return errorResult(new Error('No session selected.'), 'NO_SESSION')
+    }
+
+    const [membersRes, tasksRes, helpRes, grantsRes, auditRes] =
+      await Promise.all([
+        listSessionMembers(sessionId),
+        listSessionTasks(sessionId),
+        listSessionHelpRequests(sessionId),
+        listSessionPermissionGrants(sessionId),
+        listSessionAuditLog(sessionId, { limit: 60 }),
+      ])
+
+    const firstFailure = [
+      membersRes,
+      tasksRes,
+      helpRes,
+      grantsRes,
+      auditRes,
+    ].find((r) => !r.ok)
+    if (firstFailure && !firstFailure.ok) {
+      return firstFailure
+    }
+
+    const tasks = tasksRes.ok ? tasksRes.data : []
+    const progressRes = await listTaskProgress(tasks.map((t) => t.id))
+    if (!progressRes.ok) {
+      return progressRes
+    }
+
+    return okResult({
+      members: membersRes.ok ? membersRes.data : [],
+      tasks,
+      progress: progressRes.data,
+      helpRequests: helpRes.ok ? helpRes.data : [],
+      grants: grantsRes.ok ? grantsRes.data : [],
+      auditLog: auditRes.ok ? auditRes.data : [],
+    })
+  }, [sessionId])
+
+  const poll = usePolling<InstructorSessionBundle>(fetchSessionBundle, {
+    enabled: Boolean(sessionId),
+    intervalMs: 4000,
+    resetKey: sessionId,
+  })
+
+  // Send instructor heartbeat every 20s while viewing an active session
+  useEffect(() => {
+    if (!sessionId || selectedSession?.status !== 'active') return
+    void sendHeartbeat(sessionId)
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void sendHeartbeat(sessionId)
+      }
+    }, 20_000)
+    return () => window.clearInterval(timer)
+  }, [selectedSession?.status, sessionId])
+
+  const bundle = poll.data
+  const participants = useMemo(
+    () =>
+      (bundle?.members ?? []).filter(
+        (m) => m.role === 'participant' && m.user_id !== currentUserId,
+      ),
+    [bundle?.members, currentUserId],
+  )
+  const tasks = useMemo(() => bundle?.tasks ?? [], [bundle?.tasks])
+  const progressRows = useMemo(() => bundle?.progress ?? [], [bundle?.progress])
+  const helpRequests = useMemo(
+    () => bundle?.helpRequests ?? [],
+    [bundle?.helpRequests],
+  )
+  const grants = useMemo(() => bundle?.grants ?? [], [bundle?.grants])
+  const auditLog = useMemo(() => bundle?.auditLog ?? [], [bundle?.auditLog])
+
+  const taskTitleById = useMemo(() => {
+    const map: Record<string, string> = {}
+    for (const t of tasks) {
+      map[t.id] = t.title
+    }
+    return map
+  }, [tasks])
+
+  const progressByUser = useMemo(() => {
+    const map: Record<string, Record<string, TaskProgressRow>> = {}
+    for (const row of progressRows) {
+      if (!map[row.user_id]) {
+        map[row.user_id] = {}
+      }
+      map[row.user_id][row.task_id] = row
+    }
+    return map
+  }, [progressRows])
+
+  const latestGrantByParticipant = useMemo(() => {
+    const map: Record<string, PermissionGrantRow> = {}
+    for (const g of grants) {
+      if (!map[g.participant_id]) {
+        map[g.participant_id] = g
+      }
+    }
+    return map
+  }, [grants])
+
+  const onlineParticipantsCount = useMemo(
+    () =>
+      participants.filter((p) => isPresenceOnline(p.last_seen_at, nowMs))
+        .length,
+    [nowMs, participants],
+  )
+  const openHelpCount = useMemo(
+    () => helpRequests.filter((h) => h.status === 'open').length,
+    [helpRequests],
+  )
+  const claimedHelpCount = useMemo(
+    () => helpRequests.filter((h) => h.status === 'claimed').length,
+    [helpRequests],
+  )
+  const activeGrants = useMemo(
+    () => grants.filter((g) => isPermissionGrantCurrentlyActive(g, nowMs)),
+    [grants, nowMs],
+  )
+
+  const inspectedSnapshot: WorkspaceAssistanceSnapshot | null = useMemo(() => {
+    if (!inspectedGrantId) return null
+    const grant = grants.find((g) => g.id === inspectedGrantId)
+    if (!grant) return null
+    return {
+      grant,
+      participantId: grant.participant_id,
+      tasks,
+      progressByTaskId: progressByUser[grant.participant_id] ?? {},
+      helpRequests: helpRequests.filter(
+        (h) => h.participant_id === grant.participant_id,
+      ),
+    }
+  }, [grants, helpRequests, inspectedGrantId, progressByUser, tasks])
+
+  const boundaryPermissionState: WorkspacePermissionState = useMemo(() => {
+    if (inspectedSnapshot) {
+      return isPermissionGrantCurrentlyActive(inspectedSnapshot.grant, nowMs)
+        ? 'approved'
+        : inspectedSnapshot.grant.status
+    }
+    if (activeGrants.length > 0) return 'approved'
+    if (grants.some((g) => g.status === 'requested')) return 'requested'
+    return 'none'
+  }, [activeGrants.length, grants, inspectedSnapshot, nowMs])
+
+  const handleCreateSession = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setActionError(null)
+    setActionSuccess(null)
+
+    const trimmedTitle = newTitle.trim()
+    if (!trimmedTitle) {
+      setActionError('Enter a session title before creating a live session.')
+      return
+    }
+
+    setIsCreatingSession(true)
+    const res = await createSession({
+      title: trimmedTitle,
+      description: newDescription.trim(),
+    })
+    setIsCreatingSession(false)
+
+    if (!res.ok) {
+      setActionError(res.error)
+      return
+    }
+
+    onStoreJoinCode(res.data.id, res.data.join_code)
+    onSelectSession(res.data.id)
+    setNewTitle('')
+    setNewDescription('')
+    setShowCreateForm(false)
+    setActionSuccess(
+      `Session "${res.data.title}" created. Copy the one-time join code below.`,
+    )
+    await onSessionsChanged()
+  }
+
+  const handleEndSession = async () => {
+    if (!selectedSession) return
+    setActionError(null)
+    setActionSuccess(null)
+    setBusyKey(`end-${selectedSession.id}`)
+    const res = await updateSession(selectedSession.id, { status: 'ended' })
+    setBusyKey(null)
+    if (!res.ok) {
+      setActionError(res.error)
+      return
+    }
+    setActionSuccess(`Session "${res.data.title}" marked as ended.`)
+    await onSessionsChanged()
+  }
+
+  const handleAddTask = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!sessionId) return
+    setActionError(null)
+    setActionSuccess(null)
+
+    const trimmedTitle = taskTitle.trim()
+    if (!trimmedTitle) {
+      setActionError('Task title is required.')
+      return
+    }
+
+    setIsAddingTask(true)
+    const res = await createTask({
+      sessionId,
+      title: trimmedTitle,
+      instructions: taskInstructions.trim(),
+      sortOrder: tasks.length,
+    })
+    setIsAddingTask(false)
+
+    if (!res.ok) {
+      setActionError(res.error)
+      return
+    }
+
+    setTaskTitle('')
+    setTaskInstructions('')
+    setActionSuccess(`Published task "${res.data.title}".`)
+    await poll.refresh()
+  }
+
+  const handleDeleteTask = async (taskId: string) => {
+    setActionError(null)
+    setActionSuccess(null)
+    setBusyKey(`del-task-${taskId}`)
+    const res = await deleteTask(taskId)
+    setBusyKey(null)
+    if (!res.ok) {
+      setActionError(res.error)
+      return
+    }
+    await poll.refresh()
+  }
+
+  const handleClaimHelp = async (helpRequestId: string) => {
+    setActionError(null)
+    setActionSuccess(null)
+    setBusyKey(`claim-${helpRequestId}`)
+    const res = await claimHelpRequest(helpRequestId)
+    setBusyKey(null)
+    if (!res.ok) {
+      setActionError(res.error)
+      return
+    }
+    await poll.refresh()
+  }
+
+  const handleResolveHelp = async (helpRequestId: string) => {
+    setActionError(null)
+    setActionSuccess(null)
+    setBusyKey(`resolve-${helpRequestId}`)
+    const res = await resolveHelpRequest(helpRequestId)
+    setBusyKey(null)
+    if (!res.ok) {
+      setActionError(res.error)
+      return
+    }
+    await poll.refresh()
+  }
+
+  const handleRequestPermission = async (participantId: string) => {
+    if (!sessionId) return
+    setActionError(null)
+    setActionSuccess(null)
+    setBusyKey(`perm-${participantId}`)
+    const res = await requestPermission({
+      sessionId,
+      participantId,
+      scope: 'read_only',
+    })
+    setBusyKey(null)
+    if (!res.ok) {
+      setActionError(res.error)
+      return
+    }
+    setActionSuccess(
+      `Requested read_only access from participant ${shortId(participantId)}. Waiting for their approval.`,
+    )
+    await poll.refresh()
+  }
+
+  const handleCopyJoinCode = async () => {
+    if (!oneTimeJoinCode || !sessionId) return
+    try {
+      await navigator.clipboard.writeText(oneTimeJoinCode)
+      setCopiedCodeForSession(sessionId)
+      window.setTimeout(() => {
+        setCopiedCodeForSession((prev) => (prev === sessionId ? null : prev))
+      }, 2000)
+    } catch {
+      setActionError(
+        'Clipboard access was blocked. Copy the join code manually from the banner.',
+      )
+    }
+  }
+
   return (
-    <div className="dashboard" id="instructor-dashboard">
-      <div className="dashboard__header">
+    <div className="stack" id="instructor-dashboard">
+      <div className="console-header">
         <div>
-          <p className="eyebrow">Instructor view</p>
-          <h1 className="dashboard__title">Instructor Session Console</h1>
-          <p className="dashboard__subtitle">
-            Run live technical sessions, publish tasks, monitor class progress
-            and presence via polling, and request revocable assistance access.
+          <p className="mono-label mono-label--accent">Instructor console</p>
+          <h1 className="console-header__title">
+            {selectedSession ? selectedSession.title : 'Live Session Control'}
+          </h1>
+          <p className="console-header__desc">
+            {selectedSession?.description
+              ? selectedSession.description
+              : 'Create a workshop session, publish tasks, monitor participant progress via 4s polling, and request revocable read-only assistance.'}
           </p>
         </div>
-        <StatusBadge tone="unconnected">
-          Backend features not connected yet
-        </StatusBadge>
-      </div>
 
-      <div className="dashboard-grid dashboard-grid--two">
-        <section className="panel" aria-labelledby="instructor-sessions-heading">
-          <div className="panel__header">
-            <div>
-              <p className="panel__kicker">Sessions &amp; join codes</p>
-              <h2 id="instructor-sessions-heading" className="panel__title">
-                Live session control
-              </h2>
-            </div>
-            <StatusBadge tone="unconnected">Not yet connected</StatusBadge>
-          </div>
-          <p className="panel__description">
-            Create a session to generate a unique join code for participants.
-            Requires PostgreSQL tables and RLS policies in Amplify Gen 3.
-          </p>
-          <div className="placeholder-actions">
+        <div className="console-header__actions">
+          <button
+            type="button"
+            id="instructor-toggle-create-btn"
+            className="btn btn--primary btn--sm"
+            onClick={() => setShowCreateForm((v) => !v)}
+          >
+            {showCreateForm ? 'Close form' : '+ New session'}
+          </button>
+          {selectedSession && (
             <button
               type="button"
-              id="instructor-create-session-btn"
-              className="btn btn--primary btn--sm"
-              disabled
-            >
-              Create live session
-            </button>
-            <span className="placeholder-hint">
-              Disabled until the sessions backend is wired
-            </span>
-          </div>
-        </section>
-
-        <section className="panel" aria-labelledby="instructor-tasks-heading">
-          <div className="panel__header">
-            <div>
-              <p className="panel__kicker">Task distribution</p>
-              <h2 id="instructor-tasks-heading" className="panel__title">
-                Session tasks
-              </h2>
-            </div>
-            <StatusBadge tone="unconnected">Not yet connected</StatusBadge>
-          </div>
-          <p className="panel__description">
-            Publish ordered lab exercises and checklists to participants in the
-            active session.
-          </p>
-          <div className="placeholder-actions">
-            <button
-              type="button"
-              id="instructor-add-task-btn"
+              id="instructor-refresh-btn"
               className="btn btn--secondary btn--sm"
-              disabled
+              onClick={() => void poll.refresh()}
+              disabled={poll.isLoading || poll.isRefreshing}
             >
-              Add task
+              {poll.isRefreshing ? 'Syncing…' : 'Refresh'}
             </button>
-            <span className="placeholder-hint">
-              Disabled until the tasks API is wired
+          )}
+          {selectedSession?.status === 'active' && (
+            <button
+              type="button"
+              id="instructor-end-session-btn"
+              className="btn btn--danger btn--sm"
+              onClick={() => void handleEndSession()}
+              disabled={busyKey === `end-${selectedSession.id}`}
+            >
+              {busyKey === `end-${selectedSession.id}`
+                ? 'Ending…'
+                : 'End session'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {actionError && (
+        <div className="callout callout--error" role="alert">
+          {actionError}
+        </div>
+      )}
+
+      {actionSuccess && (
+        <div className="callout callout--success" role="status">
+          {actionSuccess}
+        </div>
+      )}
+
+      {(showCreateForm || sessions.length === 0) && (
+        <section
+          className="panel"
+          aria-labelledby="instructor-create-session-heading"
+        >
+          <div className="panel__header">
+            <div>
+              <p className="mono-label">RPC · public.create_session</p>
+              <h2
+                id="instructor-create-session-heading"
+                className="panel__title"
+              >
+                Create live workshop session
+              </h2>
+            </div>
+            <StatusBadge tone="neutral">8h expiry · SHA-256 code</StatusBadge>
+          </div>
+
+          <form
+            className="stack"
+            onSubmit={handleCreateSession}
+            id="create-session-form"
+          >
+            <div className="dashboard-grid dashboard-grid--two">
+              <div className="field">
+                <label htmlFor="new-session-title">Session title</label>
+                <input
+                  id="new-session-title"
+                  type="text"
+                  className="input"
+                  placeholder="e.g. PostgreSQL Row-Level Security Workshop"
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  maxLength={160}
+                  disabled={isCreatingSession}
+                  required
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="new-session-description">
+                  <span>Description</span>
+                  <span className="field__hint">optional</span>
+                </label>
+                <input
+                  id="new-session-description"
+                  type="text"
+                  className="input"
+                  placeholder="Room context, repo link, or lab goals"
+                  value={newDescription}
+                  onChange={(e) => setNewDescription(e.target.value)}
+                  maxLength={4000}
+                  disabled={isCreatingSession}
+                />
+              </div>
+            </div>
+
+            <div className="cell-actions">
+              <button
+                type="submit"
+                id="instructor-create-session-btn"
+                className="btn btn--primary btn--sm"
+                disabled={isCreatingSession}
+              >
+                {isCreatingSession
+                  ? 'Creating session…'
+                  : 'Create session & generate join code'}
+              </button>
+              {sessions.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => setShowCreateForm(false)}
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+        </section>
+      )}
+
+      {selectedSession && oneTimeJoinCode && (
+        <section
+          className="join-code-banner"
+          role="status"
+          id="one-time-join-code-banner"
+        >
+          <div className="stack" style={{ gap: '4px' }}>
+            <span className="mono-label mono-label--accent">
+              One-time join code · shown once
             </span>
+            <div className="join-code-banner__code">{oneTimeJoinCode}</div>
+            <p className="join-code-banner__note">
+              PostgreSQL stores only the SHA-256 hash of this code. Share it
+              with participants before closing this tab.
+            </p>
+          </div>
+          <div className="cell-actions">
+            <button
+              type="button"
+              id="copy-join-code-btn"
+              className="btn btn--accent btn--sm"
+              onClick={() => void handleCopyJoinCode()}
+            >
+              {copiedCode ? 'Copied code' : 'Copy join code'}
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => onDismissJoinCode(selectedSession.id)}
+            >
+              Dismiss
+            </button>
           </div>
         </section>
-      </div>
+      )}
 
-      <div className="dashboard-grid dashboard-grid--two">
-        <section className="panel" aria-labelledby="instructor-progress-heading">
-          <div className="panel__header">
-            <div>
-              <p className="panel__kicker">Polling sync</p>
-              <h2 id="instructor-progress-heading" className="panel__title">
-                Class progress &amp; presence heartbeat
-              </h2>
-            </div>
-            <StatusBadge tone="unconnected">Not yet connected</StatusBadge>
+      {selectedSession && poll.error && !poll.notConnected && (
+        <div className="callout callout--error" role="alert">
+          <div className="callout__row">
+            <span>
+              <strong>Failed to load session data:</strong> {poll.error}
+            </span>
+            <button
+              type="button"
+              className="btn btn--secondary btn--xs"
+              onClick={() => void poll.refresh()}
+            >
+              Retry
+            </button>
           </div>
-          <p className="panel__description">
-            Will poll PostgREST for participant task completion status and
-            recent presence heartbeats without relying on realtime WebSockets.
-          </p>
-          <div className="empty-placeholder">
-            No live session data. Progress and presence polling will appear here
-            once the Postgres + RLS backend is connected.
-          </div>
-        </section>
-
-        <section className="panel" aria-labelledby="instructor-help-heading">
-          <div className="panel__header">
-            <div>
-              <p className="panel__kicker">Triage</p>
-              <h2 id="instructor-help-heading" className="panel__title">
-                Help request queue
-              </h2>
-            </div>
-            <StatusBadge tone="unconnected">Not yet connected</StatusBadge>
-          </div>
-          <p className="panel__description">
-            Participants who get stuck can raise a help request so you can
-            assist them without interrupting the rest of the class.
-          </p>
-          <div className="empty-placeholder">
-            No help requests loaded. Waiting on backend help-request queries and
-            RLS policies.
-          </div>
-        </section>
-      </div>
-
-      <section className="panel" aria-labelledby="instructor-permissions-heading">
-        <div className="panel__header">
-          <div>
-            <p className="panel__kicker">Consent &amp; accountability</p>
-            <h2 id="instructor-permissions-heading" className="panel__title">
-              Permission requests &amp; audit log
-            </h2>
-          </div>
-          <StatusBadge tone="unconnected">Not yet connected</StatusBadge>
         </div>
-        <p className="panel__description">
-          Track requested, approved, and revoked workspace assistance grants.
-          Every permission transition will be persisted to an append-only audit
-          log enforced by PostgreSQL RLS.
-        </p>
-        <div className="empty-placeholder">
-          Permission request, revoke controls, and audit log rows are not yet
-          connected to the backend.
-        </div>
-      </section>
+      )}
 
-      <WorkspaceBoundaryPanel role="instructor" />
+      {!selectedSession ? (
+        <div className="empty-state">
+          <p className="empty-state__title">No instructor session selected</p>
+          <p className="empty-state__desc">
+            Create your first live session above to receive a one-time join code
+            and start publishing structured tasks.
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="kpi-strip" aria-label="Session telemetry summary">
+            <div className="kpi-cell">
+              <span className="kpi-cell__label">Participants</span>
+              <span className="kpi-cell__value">{participants.length}</span>
+              <span className="kpi-cell__sub tabular">
+                {onlineParticipantsCount} online (45s window)
+              </span>
+            </div>
+            <div className="kpi-cell">
+              <span className="kpi-cell__label">Tasks</span>
+              <span className="kpi-cell__value">{tasks.length}</span>
+              <span className="kpi-cell__sub">Ordered lab exercises</span>
+            </div>
+            <div className="kpi-cell">
+              <span className="kpi-cell__label">Help Queue</span>
+              <span className="kpi-cell__value">{openHelpCount}</span>
+              <span className="kpi-cell__sub tabular">
+                {claimedHelpCount} claimed · {helpRequests.length} total
+              </span>
+            </div>
+            <div className="kpi-cell">
+              <span className="kpi-cell__label">Active Grants</span>
+              <span className="kpi-cell__value">{activeGrants.length}</span>
+              <span className="kpi-cell__sub">
+                read_only · expires {formatShortDateTime(selectedSession.expires_at)}
+              </span>
+            </div>
+          </div>
+
+          <div className="tab-bar" role="tablist" aria-label="Instructor views">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'overview'}
+              className={
+                activeTab === 'overview'
+                  ? 'tab-btn tab-btn--active'
+                  : 'tab-btn'
+              }
+              onClick={() => setActiveTab('overview')}
+            >
+              Tasks &amp; Progress
+              <span className="tab-count">{participants.length}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'help'}
+              className={
+                activeTab === 'help' ? 'tab-btn tab-btn--active' : 'tab-btn'
+              }
+              onClick={() => setActiveTab('help')}
+            >
+              Help Queue
+              <span className="tab-count">{openHelpCount}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'permissions'}
+              className={
+                activeTab === 'permissions'
+                  ? 'tab-btn tab-btn--active'
+                  : 'tab-btn'
+              }
+              onClick={() => setActiveTab('permissions')}
+            >
+              Permissions &amp; Audit Log
+              <span className="tab-count">{auditLog.length}</span>
+            </button>
+          </div>
+
+          {poll.isLoading && !bundle ? (
+            <div className="empty-state" role="status">
+              <p className="empty-state__title">Loading session state…</p>
+              <p className="empty-state__desc">
+                Querying tasks, participant heartbeats, help requests,
+                permission grants, and audit entries from Amplify Gen 3
+                PostgREST.
+              </p>
+            </div>
+          ) : (
+            <>
+              {activeTab === 'overview' && (
+                <div className="dashboard-grid dashboard-grid--asymmetric">
+                  <section
+                    className="panel"
+                    aria-labelledby="instructor-progress-heading"
+                  >
+                    <div className="panel__header">
+                      <div>
+                        <p className="mono-label">Polling sync · 4s</p>
+                        <h2
+                          id="instructor-progress-heading"
+                          className="panel__title"
+                        >
+                          Class progress &amp; presence
+                        </h2>
+                      </div>
+                      <StatusBadge tone="ready" dot>
+                        {onlineParticipantsCount}/{participants.length} active
+                      </StatusBadge>
+                    </div>
+
+                    {participants.length === 0 ? (
+                      <div className="empty-state">
+                        <p className="empty-state__title">
+                          No participants have joined yet
+                        </p>
+                        <p className="empty-state__desc">
+                          Share your session join code with participants. As
+                          they join via <code>/app/participant</code>, their
+                          presence heartbeats and task progress will appear here
+                          automatically.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>Participant</th>
+                              <th>Presence</th>
+                              <th>Task progress</th>
+                              <th>Read-only grant</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {participants.map((member) => {
+                              const online = isPresenceOnline(
+                                member.last_seen_at,
+                                nowMs,
+                              )
+                              const userProgress =
+                                progressByUser[member.user_id] ?? {}
+                              const doneCount = tasks.filter(
+                                (t) => userProgress[t.id]?.status === 'done',
+                              ).length
+                              const stuckCount = tasks.filter(
+                                (t) => userProgress[t.id]?.status === 'stuck',
+                              ).length
+                              const latestGrant =
+                                latestGrantByParticipant[member.user_id] ?? null
+                              const grantActive =
+                                latestGrant !== null &&
+                                isPermissionGrantCurrentlyActive(
+                                  latestGrant,
+                                  nowMs,
+                                )
+
+                              return (
+                                <tr key={member.user_id}>
+                                  <td className="cell-primary cell-mono">
+                                    {shortId(member.user_id, 12)}
+                                  </td>
+                                  <td>
+                                    <StatusBadge
+                                      tone={online ? 'ready' : 'neutral'}
+                                      dot
+                                    >
+                                      {formatRelativeAge(
+                                        member.last_seen_at,
+                                        nowMs,
+                                      )}
+                                    </StatusBadge>
+                                  </td>
+                                  <td>
+                                    <div className="stack" style={{ gap: '6px' }}>
+                                      <span className="cell-mono tabular">
+                                        {doneCount}/{tasks.length} done
+                                        {stuckCount > 0
+                                          ? ` · ${stuckCount} stuck`
+                                          : ''}
+                                      </span>
+                                      {tasks.length > 0 && (
+                                        <div className="cell-actions">
+                                          {tasks.map((task, idx) => {
+                                            const st =
+                                              userProgress[task.id]?.status ??
+                                              'not_started'
+                                            return (
+                                              <StatusBadge
+                                                key={task.id}
+                                                tone={progressTone(st)}
+                                              >
+                                                T{idx + 1}: {st}
+                                              </StatusBadge>
+                                            )
+                                          })}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <div className="cell-actions">
+                                      {grantActive && latestGrant ? (
+                                        <>
+                                          <button
+                                            type="button"
+                                            className="btn btn--accent btn--xs"
+                                            onClick={() =>
+                                              sessionId &&
+                                              setInspectedGrant({
+                                                sessionId,
+                                                grantId: latestGrant.id,
+                                              })
+                                            }
+                                          >
+                                            Inspect (
+                                            {formatCountdown(
+                                              latestGrant.expires_at,
+                                              nowMs,
+                                            )}
+                                            )
+                                          </button>
+                                        </>
+                                      ) : latestGrant?.status === 'requested' ? (
+                                        <StatusBadge tone="warning">
+                                          Awaiting approval
+                                        </StatusBadge>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          className="btn btn--secondary btn--xs"
+                                          disabled={
+                                            selectedSession.status !==
+                                              'active' ||
+                                            busyKey ===
+                                              `perm-${member.user_id}`
+                                          }
+                                          onClick={() =>
+                                            void handleRequestPermission(
+                                              member.user_id,
+                                            )
+                                          }
+                                        >
+                                          {busyKey === `perm-${member.user_id}`
+                                            ? 'Requesting…'
+                                            : 'Request read-only'}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
+
+                  <section
+                    className="panel"
+                    aria-labelledby="instructor-tasks-heading"
+                  >
+                    <div className="panel__header">
+                      <div>
+                        <p className="mono-label">Task distribution</p>
+                        <h2
+                          id="instructor-tasks-heading"
+                          className="panel__title"
+                        >
+                          Session tasks ({tasks.length})
+                        </h2>
+                      </div>
+                    </div>
+
+                    <form
+                      className="stack"
+                      onSubmit={handleAddTask}
+                      id="instructor-add-task-form"
+                    >
+                      <div className="field">
+                        <label htmlFor="new-task-title">New task title</label>
+                        <input
+                          id="new-task-title"
+                          type="text"
+                          className="input"
+                          placeholder="e.g. Enable RLS and test anon denial"
+                          value={taskTitle}
+                          onChange={(e) => setTaskTitle(e.target.value)}
+                          maxLength={200}
+                          disabled={isAddingTask}
+                          required
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="new-task-instructions">
+                          <span>Instructions</span>
+                          <span className="field__hint">optional</span>
+                        </label>
+                        <textarea
+                          id="new-task-instructions"
+                          className="textarea"
+                          placeholder="Steps, acceptance checks, or commands for participants"
+                          value={taskInstructions}
+                          onChange={(e) => setTaskInstructions(e.target.value)}
+                          maxLength={10000}
+                          disabled={isAddingTask}
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        id="instructor-add-task-btn"
+                        className="btn btn--primary btn--sm"
+                        disabled={isAddingTask}
+                      >
+                        {isAddingTask ? 'Publishing…' : 'Publish task'}
+                      </button>
+                    </form>
+
+                    {tasks.length === 0 ? (
+                      <div className="empty-state">
+                        <p className="empty-state__title">No tasks yet</p>
+                        <p className="empty-state__desc">
+                          Publish structured lab steps above. Participants will
+                          see them on their next 4-second poll.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="stack">
+                        {tasks.map((task, idx) => (
+                          <div key={task.id} className="row-item">
+                            <div className="row-item__top">
+                              <div>
+                                <span className="mono-label">
+                                  Task {String(idx + 1).padStart(2, '0')}
+                                </span>
+                                <div className="row-item__title">
+                                  {task.title}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                className="btn btn--ghost btn--xs"
+                                disabled={busyKey === `del-task-${task.id}`}
+                                onClick={() => void handleDeleteTask(task.id)}
+                              >
+                                {busyKey === `del-task-${task.id}`
+                                  ? 'Removing…'
+                                  : 'Delete'}
+                              </button>
+                            </div>
+                            {task.instructions && (
+                              <p className="row-item__body">
+                                {task.instructions}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
+              )}
+
+              {activeTab === 'help' && (
+                <section
+                  className="panel"
+                  aria-labelledby="instructor-help-heading"
+                >
+                  <div className="panel__header">
+                    <div>
+                      <p className="mono-label">Triage queue · 4s poll</p>
+                      <h2
+                        id="instructor-help-heading"
+                        className="panel__title"
+                      >
+                        Participant help requests ({helpRequests.length})
+                      </h2>
+                    </div>
+                    <StatusBadge
+                      tone={openHelpCount > 0 ? 'warning' : 'neutral'}
+                    >
+                      {openHelpCount} open · {claimedHelpCount} claimed
+                    </StatusBadge>
+                  </div>
+
+                  {helpRequests.length === 0 ? (
+                    <div className="empty-state">
+                      <p className="empty-state__title">Help queue is clear</p>
+                      <p className="empty-state__desc">
+                        When a participant submits a help request, it will
+                        appear here with options to claim, request read-only
+                        assistance, or mark resolved.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="stack">
+                      {helpRequests.map((hr) => {
+                        const latestGrant =
+                          latestGrantByParticipant[hr.participant_id] ?? null
+                        const grantActive =
+                          latestGrant !== null &&
+                          isPermissionGrantCurrentlyActive(latestGrant, nowMs)
+
+                        return (
+                          <div key={hr.id} className="row-item">
+                            <div className="row-item__top">
+                              <div className="cell-actions">
+                                <StatusBadge tone={helpStatusTone(hr.status)}>
+                                  {hr.status}
+                                </StatusBadge>
+                                <span className="cell-primary cell-mono">
+                                  {shortId(hr.participant_id, 12)}
+                                </span>
+                                {hr.task_id && (
+                                  <StatusBadge tone="neutral">
+                                    Task:{' '}
+                                    {taskTitleById[hr.task_id] ??
+                                      shortId(hr.task_id)}
+                                  </StatusBadge>
+                                )}
+                              </div>
+                              <span className="row-item__meta tabular">
+                                {formatClockTime(hr.created_at)}
+                              </span>
+                            </div>
+
+                            <p className="row-item__body">{hr.message}</p>
+
+                            <div className="cell-actions">
+                              {hr.status === 'open' && (
+                                <button
+                                  type="button"
+                                  className="btn btn--secondary btn--xs"
+                                  disabled={busyKey === `claim-${hr.id}`}
+                                  onClick={() => void handleClaimHelp(hr.id)}
+                                >
+                                  {busyKey === `claim-${hr.id}`
+                                    ? 'Claiming…'
+                                    : 'Claim'}
+                                </button>
+                              )}
+
+                              {hr.status !== 'resolved' && (
+                                <button
+                                  type="button"
+                                  className="btn btn--primary btn--xs"
+                                  disabled={busyKey === `resolve-${hr.id}`}
+                                  onClick={() => void handleResolveHelp(hr.id)}
+                                >
+                                  {busyKey === `resolve-${hr.id}`
+                                    ? 'Resolving…'
+                                    : 'Resolve'}
+                                </button>
+                              )}
+
+                              {grantActive && latestGrant ? (
+                                <button
+                                  type="button"
+                                  className="btn btn--accent btn--xs"
+                                  onClick={() =>
+                                    sessionId &&
+                                    setInspectedGrant({
+                                      sessionId,
+                                      grantId: latestGrant.id,
+                                    })
+                                  }
+                                >
+                                  Open read-only view (
+                                  {formatCountdown(
+                                    latestGrant.expires_at,
+                                    nowMs,
+                                  )}
+                                  )
+                                </button>
+                              ) : latestGrant?.status === 'requested' ? (
+                                <StatusBadge tone="warning">
+                                  Permission pending
+                                </StatusBadge>
+                              ) : (
+                                hr.status !== 'resolved' && (
+                                  <button
+                                    type="button"
+                                    className="btn btn--ghost btn--xs"
+                                    disabled={
+                                      selectedSession.status !== 'active' ||
+                                      busyKey === `perm-${hr.participant_id}`
+                                    }
+                                    onClick={() =>
+                                      void handleRequestPermission(
+                                        hr.participant_id,
+                                      )
+                                    }
+                                  >
+                                    Request read-only access
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {activeTab === 'permissions' && (
+                <div className="dashboard-grid dashboard-grid--two">
+                  <section
+                    className="panel"
+                    aria-labelledby="instructor-grants-heading"
+                  >
+                    <div className="panel__header">
+                      <div>
+                        <p className="mono-label">Consent state</p>
+                        <h2
+                          id="instructor-grants-heading"
+                          className="panel__title"
+                        >
+                          Permission grants ({grants.length})
+                        </h2>
+                      </div>
+                    </div>
+
+                    {grants.length === 0 ? (
+                      <div className="empty-state">
+                        <p className="empty-state__title">
+                          No permission requests yet
+                        </p>
+                        <p className="empty-state__desc">
+                          Request <code>read_only</code> access from any
+                          participant in the Progress table or Help Queue. Only
+                          the target participant can approve or revoke it.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>Participant</th>
+                              <th>Status</th>
+                              <th>Expiry</th>
+                              <th>Action</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {grants.map((grant) => {
+                              const active = isPermissionGrantCurrentlyActive(
+                                grant,
+                                nowMs,
+                              )
+                              const displayStatus =
+                                grant.status === 'approved' && !active
+                                  ? 'expired'
+                                  : grant.status
+
+                              return (
+                                <tr key={grant.id}>
+                                  <td className="cell-primary cell-mono">
+                                    {shortId(grant.participant_id, 10)}
+                                  </td>
+                                  <td>
+                                    <StatusBadge
+                                      tone={grantStatusTone(displayStatus)}
+                                    >
+                                      {displayStatus}
+                                    </StatusBadge>
+                                  </td>
+                                  <td className="cell-mono tabular">
+                                    {active
+                                      ? `${formatCountdown(grant.expires_at, nowMs)} left`
+                                      : grant.decided_at
+                                        ? formatClockTime(grant.decided_at)
+                                        : formatClockTime(grant.requested_at)}
+                                  </td>
+                                  <td>
+                                    {active ? (
+                                      <button
+                                        type="button"
+                                        className="btn btn--accent btn--xs"
+                                        onClick={() =>
+                                          sessionId &&
+                                          setInspectedGrant({
+                                            sessionId,
+                                            grantId: grant.id,
+                                          })
+                                        }
+                                      >
+                                        Read-only view
+                                      </button>
+                                    ) : (
+                                      <span className="row-item__meta">
+                                        {grant.scope}
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
+
+                  <section
+                    className="panel"
+                    aria-labelledby="instructor-audit-heading"
+                  >
+                    <div className="panel__header">
+                      <div>
+                        <p className="mono-label">Append-only · RLS enforced</p>
+                        <h2
+                          id="instructor-audit-heading"
+                          className="panel__title"
+                        >
+                          Session audit log ({auditLog.length})
+                        </h2>
+                      </div>
+                    </div>
+
+                    {auditLog.length === 0 ? (
+                      <div className="empty-state">
+                        <p className="empty-state__title">
+                          No audit entries loaded
+                        </p>
+                        <p className="empty-state__desc">
+                          Session creation, participant joins, help requests,
+                          and every permission transition append an immutable
+                          row here.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>Time</th>
+                              <th>Action</th>
+                              <th>Actor</th>
+                              <th>Target</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {auditLog.map((entry) => (
+                              <tr key={entry.id}>
+                                <td className="cell-mono tabular">
+                                  {formatClockTime(entry.created_at)}
+                                </td>
+                                <td className="cell-primary cell-mono">
+                                  {entry.action}
+                                </td>
+                                <td className="cell-mono">
+                                  {shortId(entry.actor_id, 10)}
+                                </td>
+                                <td className="cell-mono">
+                                  {entry.target_id
+                                    ? shortId(entry.target_id, 10)
+                                    : '—'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+
+      <WorkspaceBoundaryPanel
+        role="instructor"
+        permissionState={boundaryPermissionState}
+        activeSnapshot={inspectedSnapshot}
+        nowMs={nowMs}
+        onCloseSnapshot={() => setInspectedGrant(null)}
+      />
     </div>
   )
 }

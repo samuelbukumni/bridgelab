@@ -22,10 +22,21 @@ export function Navbar() {
           <span className="brand__mark" aria-hidden="true">
             BL
           </span>
-          <span className="brand__name">BridgeLab</span>
+          <span>BridgeLab</span>
         </Link>
 
         <nav className="site-nav" aria-label="Primary">
+          {pathname === '/' && (
+            <div className="site-nav__links">
+              <a href="#workflow" className="nav-link">
+                Workflow
+              </a>
+              <a href="#consent" className="nav-link">
+                Consent model
+              </a>
+            </div>
+          )}
+
           {data ? (
             <>
               <Link
@@ -34,15 +45,15 @@ export function Navbar() {
                 className={
                   pathname.startsWith('/app')
                     ? 'btn btn--primary btn--sm'
-                    : 'btn btn--ghost btn--sm'
+                    : 'btn btn--secondary btn--sm'
                 }
               >
-                Open app
+                Open console
               </Link>
               <button
                 type="button"
                 id="nav-sign-out"
-                className="btn btn--secondary btn--sm"
+                className="btn btn--ghost btn--sm"
                 onClick={handleSignOut}
                 disabled={isSigningOut}
               >
@@ -67,7 +78,7 @@ export function Navbar() {
                 id="nav-sign-up"
                 className="btn btn--primary btn--sm"
               >
-                Create account
+                Get started
               </Link>
             </>
           )}

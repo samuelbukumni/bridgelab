@@ -18,12 +18,20 @@ interface LocationState {
   search: string
 }
 
+function normalizePathname(rawPathname: string): string {
+  if (!rawPathname || rawPathname === '/') {
+    return '/'
+  }
+  const normalized = rawPathname.replace(/\/+$/, '')
+  return normalized || '/'
+}
+
 function readWindowLocation(): LocationState {
   if (typeof window === 'undefined') {
     return { pathname: '/', search: '' }
   }
   return {
-    pathname: window.location.pathname || '/',
+    pathname: normalizePathname(window.location.pathname || '/'),
     search: window.location.search || '',
   }
 }
@@ -42,7 +50,7 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   const navigate = useCallback((to: string, options?: { replace?: boolean }) => {
     const targetUrl = new URL(to, window.location.origin)
     const nextLocation: LocationState = {
-      pathname: targetUrl.pathname || '/',
+      pathname: normalizePathname(targetUrl.pathname || '/'),
       search: targetUrl.search || '',
     }
 

@@ -1,6 +1,19 @@
+import type {
+  HelpRequestRow,
+  PermissionGrantRow,
+  TaskProgressRow,
+  TaskRow,
+} from '../lib/database.types'
+
 export type WorkspaceRole = 'instructor' | 'participant'
 
-export type WorkspacePermissionState = 'none' | 'requested' | 'approved' | 'revoked'
+export type WorkspacePermissionState =
+  | 'none'
+  | 'requested'
+  | 'approved'
+  | 'revoked'
+  | 'expired'
+  | 'denied'
 
 export type WorkspaceCapability =
   | 'read-only-snapshot'
@@ -10,11 +23,23 @@ export type WorkspaceCapability =
   | 'code-execution'
 
 /**
+ * Read-only assistance payload rendered inside the WorkspaceProvider boundary
+ * when a participant has an active approved `read_only` grant.
+ */
+export interface WorkspaceAssistanceSnapshot {
+  readonly grant: PermissionGrantRow
+  readonly participantId: string
+  readonly tasks: readonly TaskRow[]
+  readonly progressByTaskId: Readonly<Record<string, TaskProgressRow>>
+  readonly helpRequests: readonly HelpRequestRow[]
+}
+
+/**
  * Modular contract separating live workspace environments from the core
  * BridgeLab session, task, progress, and permission-audit application.
  *
- * Real providers can plug into this boundary later without changing core
- * dashboard components.
+ * Real external workspace providers can plug into this boundary later without
+ * refactoring core session/auth/task/permission flows.
  */
 export interface WorkspaceProviderAdapter {
   readonly id: string
@@ -31,8 +56,24 @@ export const PLACEHOLDER_WORKSPACE_PROVIDER: WorkspaceProviderAdapter = {
   displayName: 'Unconnected Workspace Boundary',
   connected: false,
   summary:
-    'No workspace provider is connected in this build. Future providers will plug into this WorkspaceProvider boundary to support permission-gated read-only assistance.',
+    'No external workspace runtime is connected in this build. Future workspace providers plug into this WorkspaceProvider boundary.',
   supportedCapabilities: [],
+  outOfScopeCapabilities: [
+    'remote-desktop',
+    'terminal',
+    'co-editing',
+    'code-execution',
+  ],
+  getPermissionStatus: () => 'none',
+}
+
+export const READ_ONLY_SNAPSHOT_WORKSPACE_PROVIDER: WorkspaceProviderAdapter = {
+  id: 'mvp-readonly-task-snapshot',
+  displayName: 'Read-Only Task & Progress Snapshot Provider',
+  connected: true,
+  summary:
+    'MVP boundary wired to PostgreSQL PostgREST. When a participant approves a read_only grant, instructors inspect their task statuses, notes, and help context here. External remote desktop, terminal, co-editing, and code execution providers are out of scope and not connected.',
+  supportedCapabilities: ['read-only-snapshot'],
   outOfScopeCapabilities: [
     'remote-desktop',
     'terminal',

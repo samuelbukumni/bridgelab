@@ -1,5 +1,6 @@
 {
   "name": "bridgelab",
+  "spa_fallback": "/index.html",
   "env": {
     "production": {},
     "preview": {}

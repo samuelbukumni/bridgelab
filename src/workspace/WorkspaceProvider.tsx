@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { WorkspaceContext } from './context'
 import {
-  PLACEHOLDER_WORKSPACE_PROVIDER,
+  READ_ONLY_SNAPSHOT_WORKSPACE_PROVIDER,
   type WorkspaceProviderAdapter,
 } from './types'
 
@@ -11,7 +11,7 @@ interface WorkspaceProviderProps {
 }
 
 export function WorkspaceProvider({
-  adapter = PLACEHOLDER_WORKSPACE_PROVIDER,
+  adapter = READ_ONLY_SNAPSHOT_WORKSPACE_PROVIDER,
   children,
 }: WorkspaceProviderProps) {
   return (
