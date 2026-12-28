@@ -7,6 +7,13 @@ import { Link } from '../lib/router'
 import { sanitizeNextPath, useRouter } from '../lib/router-context'
 import { upsertOwnProfile } from '../lib/sessions'
 
+interface SignUpFieldErrors {
+  name?: string
+  email?: string
+  password?: string
+  confirmPassword?: string
+}
+
 export function SignUpPage() {
   const { data, isPending } = useAuthSession()
   const { searchParams, navigate } = useRouter()
@@ -16,6 +23,7 @@ export function SignUpPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<SignUpFieldErrors>({})
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -33,21 +41,23 @@ export function SignUpPage() {
 
     const trimmedName = name.trim()
     const trimmedEmail = email.trim()
+    const nextErrors: SignUpFieldErrors = {}
 
     if (!trimmedName) {
-      setErrorMessage('Please enter your name so your workshop knows who you are.')
-      return
+      nextErrors.name = 'Enter your name so your workshop knows who you are.'
     }
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setErrorMessage('Please enter a valid email address.')
-      return
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      nextErrors.email = 'Enter a valid email address.'
     }
     if (password.length < 8) {
-      setErrorMessage('Choose a password with at least 8 characters.')
-      return
+      nextErrors.password = 'Use at least 8 characters for your password.'
     }
-    if (password !== confirmPassword) {
-      setErrorMessage('Those passwords do not match. Please try again.')
+    if (!confirmPassword || password !== confirmPassword) {
+      nextErrors.confirmPassword = 'Passwords do not match.'
+    }
+
+    setFieldErrors(nextErrors)
+    if (Object.keys(nextErrors).length > 0) {
       return
     }
 
@@ -60,7 +70,9 @@ export function SignUpPage() {
 
     if (!result.ok) {
       setIsSubmitting(false)
-      setErrorMessage(result.error ?? 'Account creation failed. Please try again.')
+      setErrorMessage(
+        result.error ?? 'Account creation failed. Please try again.',
+      )
       return
     }
 
@@ -90,10 +102,10 @@ export function SignUpPage() {
       <main className="auth-center">
         <section className="auth-card" aria-labelledby="sign-up-heading">
           <div className="auth-card__header">
-            <h1 id="sign-up-heading">Create your free account</h1>
+            <h1 id="sign-up-heading">Create your account</h1>
             <p className="auth-card__subtitle">
-              Use one account to host live workshops or join any session with a
-              code.
+              One free account lets you host live sessions or join any workshop
+              with a code.
             </p>
           </div>
 
@@ -101,12 +113,14 @@ export function SignUpPage() {
             <div className="callout callout--warning" role="status">
               <div className="callout__inline">
                 <IconAlert
-                  size={18}
+                  size={17}
                   className="callout__icon"
                   style={{ color: 'var(--accent)' }}
                 />
                 <span>
-                  <strong>Not yet connected:</strong> {authConfig.configWarning}
+                  <strong>Not yet connected:</strong> Live authentication is not
+                  configured in this environment. Connect an Amplify backend to
+                  enable sign-up.
                 </span>
               </div>
             </div>
@@ -115,7 +129,7 @@ export function SignUpPage() {
           {errorMessage && (
             <div className="callout callout--error" role="alert">
               <div className="callout__inline">
-                <IconAlert size={18} className="callout__icon" />
+                <IconAlert size={17} className="callout__icon" />
                 <span>{errorMessage}</span>
               </div>
             </div>
@@ -125,7 +139,7 @@ export function SignUpPage() {
             <div className="callout callout--success" role="status">
               <div className="callout__inline">
                 <IconCheck
-                  size={18}
+                  size={17}
                   className="callout__icon"
                   style={{ color: 'var(--accent)' }}
                 />
@@ -141,55 +155,114 @@ export function SignUpPage() {
             id="sign-up-form"
           >
             <div className="field">
-              <label htmlFor="sign-up-name">Your name</label>
+              <label htmlFor="sign-up-name">Full name</label>
               <input
                 id="sign-up-name"
                 name="name"
                 type="text"
-                className="input"
+                className={fieldErrors.name ? 'input input--error' : 'input'}
                 autoComplete="name"
-                placeholder="Ada Okonkwo"
+                placeholder="Adaeze Okonkwo"
                 value={name}
-                onChange={(event) => setName(event.target.value)}
+                onChange={(event) => {
+                  setName(event.target.value)
+                  if (fieldErrors.name) {
+                    setFieldErrors((prev) => ({ ...prev, name: undefined }))
+                  }
+                }}
+                aria-invalid={Boolean(fieldErrors.name)}
+                aria-describedby={
+                  fieldErrors.name ? 'sign-up-name-error' : 'sign-up-name-help'
+                }
                 required
                 disabled={isSubmitting}
               />
+              {fieldErrors.name ? (
+                <p id="sign-up-name-error" className="field__error" role="alert">
+                  {fieldErrors.name}
+                </p>
+              ) : (
+                <p id="sign-up-name-help" className="field__helper">
+                  Shown to instructors and peers inside your live sessions.
+                </p>
+              )}
             </div>
 
             <div className="field">
-              <label htmlFor="sign-up-email">Email</label>
+              <label htmlFor="sign-up-email">Email address</label>
               <input
                 id="sign-up-email"
                 name="email"
                 type="email"
-                className="input"
+                className={fieldErrors.email ? 'input input--error' : 'input'}
                 autoComplete="email"
-                placeholder="ada@example.com"
+                placeholder="adaeze@example.com"
                 value={email}
-                onChange={(event) => setEmail(event.target.value)}
+                onChange={(event) => {
+                  setEmail(event.target.value)
+                  if (fieldErrors.email) {
+                    setFieldErrors((prev) => ({ ...prev, email: undefined }))
+                  }
+                }}
+                aria-invalid={Boolean(fieldErrors.email)}
+                aria-describedby={
+                  fieldErrors.email ? 'sign-up-email-error' : undefined
+                }
                 required
                 disabled={isSubmitting}
               />
+              {fieldErrors.email && (
+                <p
+                  id="sign-up-email-error"
+                  className="field__error"
+                  role="alert"
+                >
+                  {fieldErrors.email}
+                </p>
+              )}
             </div>
 
             <div className="field">
-              <label htmlFor="sign-up-password">
-                <span>Password</span>
-                <span className="field__hint">8+ characters</span>
-              </label>
+              <label htmlFor="sign-up-password">Password</label>
               <input
                 id="sign-up-password"
                 name="password"
                 type="password"
-                className="input"
+                className={
+                  fieldErrors.password ? 'input input--error' : 'input'
+                }
                 autoComplete="new-password"
                 placeholder="Create a password"
                 value={password}
-                onChange={(event) => setPassword(event.target.value)}
+                onChange={(event) => {
+                  setPassword(event.target.value)
+                  if (fieldErrors.password) {
+                    setFieldErrors((prev) => ({ ...prev, password: undefined }))
+                  }
+                }}
+                aria-invalid={Boolean(fieldErrors.password)}
+                aria-describedby={
+                  fieldErrors.password
+                    ? 'sign-up-password-error'
+                    : 'sign-up-password-help'
+                }
                 required
                 minLength={8}
                 disabled={isSubmitting}
               />
+              {fieldErrors.password ? (
+                <p
+                  id="sign-up-password-error"
+                  className="field__error"
+                  role="alert"
+                >
+                  {fieldErrors.password}
+                </p>
+              ) : (
+                <p id="sign-up-password-help" className="field__helper">
+                  Minimum 8 characters.
+                </p>
+              )}
             </div>
 
             <div className="field">
@@ -198,15 +271,40 @@ export function SignUpPage() {
                 id="sign-up-confirm-password"
                 name="confirmPassword"
                 type="password"
-                className="input"
+                className={
+                  fieldErrors.confirmPassword ? 'input input--error' : 'input'
+                }
                 autoComplete="new-password"
                 placeholder="Re-enter your password"
                 value={confirmPassword}
-                onChange={(event) => setConfirmPassword(event.target.value)}
+                onChange={(event) => {
+                  setConfirmPassword(event.target.value)
+                  if (fieldErrors.confirmPassword) {
+                    setFieldErrors((prev) => ({
+                      ...prev,
+                      confirmPassword: undefined,
+                    }))
+                  }
+                }}
+                aria-invalid={Boolean(fieldErrors.confirmPassword)}
+                aria-describedby={
+                  fieldErrors.confirmPassword
+                    ? 'sign-up-confirm-error'
+                    : undefined
+                }
                 required
                 minLength={8}
                 disabled={isSubmitting}
               />
+              {fieldErrors.confirmPassword && (
+                <p
+                  id="sign-up-confirm-error"
+                  className="field__error"
+                  role="alert"
+                >
+                  {fieldErrors.confirmPassword}
+                </p>
+              )}
             </div>
 
             <button
@@ -215,7 +313,7 @@ export function SignUpPage() {
               className="btn btn--primary btn--lg btn--full"
               disabled={isSubmitting}
             >
-              {isSubmitting ? 'Creating account…' : 'Create account'}
+              {isSubmitting ? 'Creating account…' : 'Create free account'}
             </button>
           </form>
 

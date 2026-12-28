@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { BrandLogoMark } from '../components/Icons'
+import {
+  BrandLogoMark,
+  IconChevronDown,
+  IconMenu,
+  IconRefresh,
+  IconX,
+} from '../components/Icons'
 import { StatusBadge } from '../components/StatusBadge'
 import {
   isAuthRetryableFetchError,
@@ -83,6 +89,7 @@ export function ProtectedAppShell() {
   const { pathname, navigate } = useRouter()
   const [isSigningOut, setIsSigningOut] = useState(false)
   const [signOutError, setSignOutError] = useState<string | null>(null)
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [selectedInstructorSessionId, setSelectedInstructorSessionId] =
     useState<string | null>(null)
   const [selectedParticipantSessionId, setSelectedParticipantSessionId] =
@@ -265,12 +272,15 @@ export function ProtectedAppShell() {
       <div className="page-shell">
         <main className="gate-main">
           <div className="gate-card" role="status" aria-live="polite">
-            <p className="mono-label mono-label--amber">BridgeLab</p>
+            <p className="eyebrow">BridgeLab</p>
             <h1>Checking your session…</h1>
             <p className="gate-card__text">
-              Just a moment while we verify your account and load your
-              workshops.
+              Verifying your account and loading your workshops.
             </p>
+            <div className="skeleton-stack" aria-hidden="true">
+              <div className="skeleton-line skeleton-line--lg" />
+              <div className="skeleton-line skeleton-line--md" />
+            </div>
           </div>
         </main>
       </div>
@@ -282,7 +292,7 @@ export function ProtectedAppShell() {
       <div className="page-shell">
         <main className="gate-main">
           <div className="gate-card" role="alert">
-            <p className="mono-label mono-label--amber">Connection issue</p>
+            <p className="eyebrow">Connection issue</p>
             <h1>We could not verify your session</h1>
             <p className="gate-card__text">
               The authentication service did not respond in time. Try again or
@@ -316,7 +326,7 @@ export function ProtectedAppShell() {
       <div className="page-shell">
         <main className="gate-main">
           <div className="gate-card" role="status">
-            <p className="mono-label mono-label--amber">BridgeLab</p>
+            <p className="eyebrow">BridgeLab</p>
             <h1>Redirecting to sign in…</h1>
             <p className="gate-card__text">
               Sign in to access your instructor and participant workshops.
@@ -340,12 +350,15 @@ export function ProtectedAppShell() {
       <div className="page-shell">
         <main className="gate-main">
           <div className="gate-card" role="status" aria-live="polite">
-            <p className="mono-label mono-label--amber">BridgeLab</p>
+            <p className="eyebrow">BridgeLab</p>
             <h1>Loading your workspace…</h1>
             <p className="gate-card__text">
-              Opening the perspective matching your most recent session
-              membership.
+              Opening the view matching your most recent workshop.
             </p>
+            <div className="skeleton-stack" aria-hidden="true">
+              <div className="skeleton-line skeleton-line--lg" />
+              <div className="skeleton-line skeleton-line--md" />
+            </div>
           </div>
         </main>
       </div>
@@ -354,9 +367,6 @@ export function ProtectedAppShell() {
 
   const displayName = resolveUserDisplayName(data.user)
   const userEmail = data.user.email?.trim() ?? ''
-  const showSeparateEmail = Boolean(
-    userEmail && displayName.toLowerCase() !== userEmail.toLowerCase(),
-  )
   const sidebarSessions =
     activeRole === 'instructor' ? instructorSessions : participantSessions
   const activeSession =
@@ -364,166 +374,274 @@ export function ProtectedAppShell() {
       ? activeInstructorSession
       : activeParticipantSession
 
+  const selectSession = (sessionId: string) => {
+    if (activeRole === 'instructor') {
+      setSelectedInstructorSessionId(sessionId)
+    } else {
+      setSelectedParticipantSessionId(sessionId)
+    }
+    setMobileNavOpen(false)
+  }
+
+  const syncTone =
+    !dataApiConfig.isConfigured || sessionsPoll.notConnected
+      ? 'unconnected'
+      : sessionsPoll.error
+        ? 'danger'
+        : 'ready'
+
+  const syncLabel =
+    !dataApiConfig.isConfigured || sessionsPoll.notConnected
+      ? 'Not connected'
+      : sessionsPoll.error
+        ? 'Sync error'
+        : 'Live'
+
+  const renderRoleSwitch = (idPrefix: string) => (
+    <nav className="segmented-control" aria-label="Workspace view">
+      <Link
+        to="/app/instructor"
+        id={`${idPrefix}-instructor`}
+        onClick={() => {
+          writeStoredPerspective(currentUserId, 'instructor')
+          setMobileNavOpen(false)
+        }}
+        className={
+          activeRole === 'instructor'
+            ? 'segmented-control__item segmented-control__item--active'
+            : 'segmented-control__item'
+        }
+      >
+        Instructor
+      </Link>
+      <Link
+        to="/app/participant"
+        id={`${idPrefix}-participant`}
+        onClick={() => {
+          writeStoredPerspective(currentUserId, 'participant')
+          setMobileNavOpen(false)
+        }}
+        className={
+          activeRole === 'participant'
+            ? 'segmented-control__item segmented-control__item--active'
+            : 'segmented-control__item'
+        }
+      >
+        Participant
+      </Link>
+    </nav>
+  )
+
+  const renderSessionList = () => {
+    if (sessionsPoll.isLoading && sidebarSessions.length === 0) {
+      return (
+        <div className="skeleton-stack" aria-label="Loading sessions">
+          <div className="skeleton-block" />
+          <div className="skeleton-block" />
+        </div>
+      )
+    }
+
+    if (sidebarSessions.length === 0) {
+      return (
+        <p className="sidebar-empty">
+          {activeRole === 'instructor'
+            ? 'No hosted sessions yet.'
+            : 'No joined sessions yet.'}
+        </p>
+      )
+    }
+
+    return (
+      <div className="sidebar-list" role="list">
+        {sidebarSessions.map((session) => {
+          const isSelected = activeSession?.id === session.id
+          return (
+            <button
+              key={session.id}
+              type="button"
+              role="listitem"
+              className={
+                isSelected
+                  ? 'sidebar-session-btn sidebar-session-btn--active'
+                  : 'sidebar-session-btn'
+              }
+              onClick={() => selectSession(session.id)}
+            >
+              <span className="sidebar-session-btn__top">
+                <span className="sidebar-session-btn__title">
+                  {session.title}
+                </span>
+                <span
+                  className={
+                    session.status === 'active'
+                      ? 'presence-dot'
+                      : 'presence-dot presence-dot--idle'
+                  }
+                  title={session.status}
+                />
+              </span>
+              <span className="sidebar-session-btn__meta">
+                {session.status === 'active' ? 'Active' : 'Ended'} ·{' '}
+                <span className="mono-text">
+                  {formatShortDateTime(session.expires_at)}
+                </span>
+              </span>
+            </button>
+          )
+        })}
+      </div>
+    )
+  }
+
   return (
     <WorkspaceProvider>
       <div className="page-shell page-shell--app">
         <div className="app-layout">
+          {/* Desktop persistent sidebar */}
           <aside className="app-sidebar" aria-label="Workshop navigation">
             <div className="app-sidebar__head">
               <Link to="/" className="brand" id="app-brand-link">
-                <BrandLogoMark size={26} />
+                <BrandLogoMark size={24} />
                 <span>BridgeLab</span>
               </Link>
-              <StatusBadge
-                tone={
-                  !dataApiConfig.isConfigured || sessionsPoll.notConnected
-                    ? 'unconnected'
-                    : sessionsPoll.error
-                      ? 'danger'
-                      : 'ready'
-                }
-                dot
-              >
-                {!dataApiConfig.isConfigured || sessionsPoll.notConnected
-                  ? 'Not connected'
-                  : sessionsPoll.error
-                    ? 'Sync error'
-                    : 'Live'}
+              <StatusBadge tone={syncTone} dot>
+                {syncLabel}
               </StatusBadge>
             </div>
 
             <div className="app-sidebar__section">
-              <span className="mono-label">Perspective</span>
-              <nav
-                className="segmented-control"
-                aria-label="Dashboard perspective"
-              >
-                <Link
-                  to="/app/instructor"
-                  id="switch-role-instructor"
-                  onClick={() =>
-                    writeStoredPerspective(currentUserId, 'instructor')
-                  }
-                  className={
-                    activeRole === 'instructor'
-                      ? 'segmented-control__item segmented-control__item--active'
-                      : 'segmented-control__item'
-                  }
-                >
-                  Instructor
-                </Link>
-                <Link
-                  to="/app/participant"
-                  id="switch-role-participant"
-                  onClick={() =>
-                    writeStoredPerspective(currentUserId, 'participant')
-                  }
-                  className={
-                    activeRole === 'participant'
-                      ? 'segmented-control__item segmented-control__item--active'
-                      : 'segmented-control__item'
-                  }
-                >
-                  Participant
-                </Link>
-              </nav>
+              <span className="sidebar-section-label">View</span>
+              {renderRoleSwitch('switch-role')}
             </div>
 
             <div className="app-sidebar__section app-sidebar__section--grow">
-              <div className="preview-col__head">
-                <span className="mono-label">
+              <div className="sidebar-section-head">
+                <span className="sidebar-section-label">
                   {activeRole === 'instructor'
-                    ? `Hosted (${sidebarSessions.length})`
-                    : `Joined (${sidebarSessions.length})`}
+                    ? `Hosted sessions (${sidebarSessions.length})`
+                    : `Joined sessions (${sidebarSessions.length})`}
                 </span>
                 <button
                   type="button"
-                  className="btn-text"
+                  className="icon-btn"
+                  aria-label="Refresh sessions"
                   onClick={() => void sessionsPoll.refresh()}
                   disabled={sessionsPoll.isLoading || sessionsPoll.isRefreshing}
                 >
-                  Sync
+                  <IconRefresh size={14} />
                 </button>
               </div>
-
-              {sessionsPoll.isLoading && sidebarSessions.length === 0 ? (
-                <p className="row-item__meta">Loading sessions…</p>
-              ) : sidebarSessions.length === 0 ? (
-                <p className="row-item__meta">
-                  {activeRole === 'instructor'
-                    ? 'No hosted sessions yet. Create one to get started.'
-                    : 'No joined sessions yet. Enter a join code to attach.'}
-                </p>
-              ) : (
-                <div className="sidebar-list" role="list">
-                  {sidebarSessions.map((session) => {
-                    const isSelected = activeSession?.id === session.id
-                    return (
-                      <button
-                        key={session.id}
-                        type="button"
-                        role="listitem"
-                        className={
-                          isSelected
-                            ? 'sidebar-session-btn sidebar-session-btn--active'
-                            : 'sidebar-session-btn'
-                        }
-                        onClick={() => {
-                          if (activeRole === 'instructor') {
-                            setSelectedInstructorSessionId(session.id)
-                          } else {
-                            setSelectedParticipantSessionId(session.id)
-                          }
-                        }}
-                      >
-                        <span className="sidebar-session-btn__top">
-                          <span className="sidebar-session-btn__title">
-                            {session.title}
-                          </span>
-                          <span
-                            className={
-                              session.status === 'active'
-                                ? 'presence-dot'
-                                : 'presence-dot presence-dot--idle'
-                            }
-                            title={session.status}
-                          />
-                        </span>
-                        <span className="sidebar-session-btn__meta">
-                          {session.status} · ends{' '}
-                          {formatShortDateTime(session.expires_at)}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
+              {renderSessionList()}
             </div>
 
             <div className="app-sidebar__foot">
-              <span className="mono-label">Sync status</span>
-              <span className="row-item__meta tabular">
+              <span className="sidebar-sync-time">
                 {dataApiConfig.isConfigured
                   ? sessionsPoll.lastSyncedAt
-                    ? `Updated ${formatClockTime(new Date(sessionsPoll.lastSyncedAt).toISOString())}`
+                    ? `Synced ${formatClockTime(new Date(sessionsPoll.lastSyncedAt).toISOString())}`
                     : 'Auto-refreshing every 4s'
-                  : 'Backend not yet connected'}
+                  : 'Not yet connected'}
               </span>
             </div>
           </aside>
 
           <div className="app-workspace">
+            {/* Mobile-first sticky session header (visible <= 1024px) */}
+            <header className="mobile-session-header">
+              <div className="mobile-session-header__bar">
+                <Link to="/" className="brand brand--compact">
+                  <BrandLogoMark size={24} />
+                </Link>
+
+                <button
+                  type="button"
+                  className="mobile-session-trigger"
+                  aria-expanded={mobileNavOpen}
+                  aria-controls="mobile-session-drawer"
+                  onClick={() => setMobileNavOpen((prev) => !prev)}
+                >
+                  <span className="mobile-session-trigger__eyebrow">
+                    {activeRole === 'instructor' ? 'Instructor' : 'Participant'}
+                    {activeSession?.status === 'active' && (
+                      <span className="presence-dot" aria-hidden="true" />
+                    )}
+                  </span>
+                  <span className="mobile-session-trigger__title">
+                    <span>
+                      {activeSession ? activeSession.title : 'Switch session'}
+                    </span>
+                    <IconChevronDown
+                      size={15}
+                      className={
+                        mobileNavOpen
+                          ? 'mobile-session-trigger__chev mobile-session-trigger__chev--open'
+                          : 'mobile-session-trigger__chev'
+                      }
+                    />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="mobile-menu-btn"
+                  aria-label={mobileNavOpen ? 'Close menu' : 'Open workspace menu'}
+                  aria-expanded={mobileNavOpen}
+                  aria-controls="mobile-session-drawer"
+                  onClick={() => setMobileNavOpen((prev) => !prev)}
+                >
+                  {mobileNavOpen ? <IconX size={19} /> : <IconMenu size={19} />}
+                </button>
+              </div>
+
+              {mobileNavOpen && (
+                <div
+                  id="mobile-session-drawer"
+                  className="mobile-session-drawer"
+                >
+                  <div className="mobile-drawer-section">
+                    <span className="sidebar-section-label">Switch view</span>
+                    {renderRoleSwitch('mobile-switch-role')}
+                  </div>
+
+                  <div className="mobile-drawer-section">
+                    <div className="sidebar-section-head">
+                      <span className="sidebar-section-label">
+                        {activeRole === 'instructor'
+                          ? `Hosted sessions (${sidebarSessions.length})`
+                          : `Joined sessions (${sidebarSessions.length})`}
+                      </span>
+                      <StatusBadge tone={syncTone} dot>
+                        {syncLabel}
+                      </StatusBadge>
+                    </div>
+                    {renderSessionList()}
+                  </div>
+
+                  <div className="mobile-drawer-foot">
+                    <span className="mobile-drawer-user">{displayName}</span>
+                    <button
+                      type="button"
+                      id="mobile-sign-out"
+                      className="btn-text"
+                      onClick={handleSignOut}
+                      disabled={isSigningOut}
+                    >
+                      {isSigningOut ? 'Signing out…' : 'Sign out'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </header>
+
+            {/* Desktop utility topbar (quiet account bar, no duplicate H1) */}
             <header className="app-topbar">
               <div className="app-topbar__left">
-                <div className="app-breadcrumb">
-                  <span className="mono-label">
-                    {activeRole === 'instructor' ? 'Instructor' : 'Participant'}
-                  </span>
-                  <span aria-hidden="true">/</span>
-                  <strong>
-                    {activeSession ? activeSession.title : 'No active session'}
-                  </strong>
-                </div>
+                <span className="app-topbar__role">
+                  {activeRole === 'instructor'
+                    ? 'Instructor workspace'
+                    : 'Participant workspace'}
+                </span>
                 {activeSession && (
                   <StatusBadge
                     tone={
@@ -531,7 +649,7 @@ export function ProtectedAppShell() {
                     }
                     dot={activeSession.status === 'active'}
                   >
-                    {activeSession.status}
+                    {activeSession.status === 'active' ? 'Live' : 'Ended'}
                   </StatusBadge>
                 )}
               </div>
@@ -545,9 +663,6 @@ export function ProtectedAppShell() {
                   }
                 >
                   <span className="user-chip__text">{displayName}</span>
-                  {showSeparateEmail && (
-                    <span className="user-chip__sub">{userEmail}</span>
-                  )}
                 </div>
                 <button
                   type="button"
@@ -564,8 +679,8 @@ export function ProtectedAppShell() {
             <main className="app-content">
               {dataApiConfig.configWarning && (
                 <div className="callout callout--warning" role="status">
-                  <strong>Not yet connected:</strong>{' '}
-                  {dataApiConfig.configWarning}
+                  <strong>Not yet connected:</strong> Live session data is not
+                  configured in this environment.
                 </div>
               )}
 
@@ -573,14 +688,15 @@ export function ProtectedAppShell() {
                 <div className="callout callout--error" role="alert">
                   <div className="callout__row">
                     <span>
-                      <strong>Session sync failed:</strong> {sessionsPoll.error}
+                      <strong>Could not sync sessions:</strong>{' '}
+                      {sessionsPoll.error}
                     </span>
                     <button
                       type="button"
                       className="btn-text"
                       onClick={() => void sessionsPoll.refresh()}
                     >
-                      Retry
+                      Try again
                     </button>
                   </div>
                 </div>

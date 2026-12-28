@@ -7,6 +7,11 @@ import { Link } from '../lib/router'
 import { sanitizeNextPath, useRouter } from '../lib/router-context'
 import { upsertOwnProfile } from '../lib/sessions'
 
+interface SignInFieldErrors {
+  email?: string
+  password?: string
+}
+
 export function SignInPage() {
   const { data, isPending } = useAuthSession()
   const { searchParams, navigate } = useRouter()
@@ -15,6 +20,7 @@ export function SignInPage() {
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<SignInFieldErrors>({})
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
@@ -29,12 +35,17 @@ export function SignInPage() {
     setErrorMessage(null)
 
     const trimmedEmail = email.trim()
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setErrorMessage('Please enter a valid email address.')
-      return
+    const nextErrors: SignInFieldErrors = {}
+
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      nextErrors.email = 'Enter a valid email address.'
     }
     if (!password) {
-      setErrorMessage('Please enter your password.')
+      nextErrors.password = 'Enter your password to continue.'
+    }
+
+    setFieldErrors(nextErrors)
+    if (Object.keys(nextErrors).length > 0) {
       return
     }
 
@@ -72,19 +83,19 @@ export function SignInPage() {
       <main className="auth-center">
         <section className="auth-card" aria-labelledby="sign-in-heading">
           <div className="auth-card__header">
-            <h1 id="sign-in-heading">Welcome back</h1>
+            <h1 id="sign-in-heading">Sign in to BridgeLab</h1>
             <p className="auth-card__subtitle">
               {nextPath === '/app/participant'
                 ? 'Sign in to enter your join code and open your workshop tasks.'
-                : 'Sign in to host a live session or join a workshop with a code.'}
+                : 'Host a live workshop or join an active session with a code.'}
             </p>
           </div>
 
           {authRequiredNotice && (
             <div className="callout callout--info" role="status">
               <div className="callout__inline">
-                <IconAlert size={18} className="callout__icon" />
-                <span>Please sign in to open your workshop workspace.</span>
+                <IconAlert size={17} className="callout__icon" />
+                <span>Sign in to open your workshop dashboard.</span>
               </div>
             </div>
           )}
@@ -93,12 +104,14 @@ export function SignInPage() {
             <div className="callout callout--warning" role="status">
               <div className="callout__inline">
                 <IconAlert
-                  size={18}
+                  size={17}
                   className="callout__icon"
                   style={{ color: 'var(--accent)' }}
                 />
                 <span>
-                  <strong>Not yet connected:</strong> {authConfig.configWarning}
+                  <strong>Not yet connected:</strong> Live authentication is not
+                  configured in this environment. Connect an Amplify backend to
+                  enable sign-in.
                 </span>
               </div>
             </div>
@@ -107,7 +120,7 @@ export function SignInPage() {
           {errorMessage && (
             <div className="callout callout--error" role="alert">
               <div className="callout__inline">
-                <IconAlert size={18} className="callout__icon" />
+                <IconAlert size={17} className="callout__icon" />
                 <span>{errorMessage}</span>
               </div>
             </div>
@@ -120,19 +133,37 @@ export function SignInPage() {
             id="sign-in-form"
           >
             <div className="field">
-              <label htmlFor="sign-in-email">Email</label>
+              <label htmlFor="sign-in-email">Email address</label>
               <input
                 id="sign-in-email"
                 name="email"
                 type="email"
-                className="input"
+                className={fieldErrors.email ? 'input input--error' : 'input'}
                 autoComplete="email"
                 placeholder="you@example.com"
                 value={email}
-                onChange={(event) => setEmail(event.target.value)}
+                onChange={(event) => {
+                  setEmail(event.target.value)
+                  if (fieldErrors.email) {
+                    setFieldErrors((prev) => ({ ...prev, email: undefined }))
+                  }
+                }}
+                aria-invalid={Boolean(fieldErrors.email)}
+                aria-describedby={
+                  fieldErrors.email ? 'sign-in-email-error' : undefined
+                }
                 required
                 disabled={isSubmitting}
               />
+              {fieldErrors.email && (
+                <p
+                  id="sign-in-email-error"
+                  className="field__error"
+                  role="alert"
+                >
+                  {fieldErrors.email}
+                </p>
+              )}
             </div>
 
             <div className="field">
@@ -141,14 +172,40 @@ export function SignInPage() {
                 id="sign-in-password"
                 name="password"
                 type="password"
-                className="input"
+                className={
+                  fieldErrors.password ? 'input input--error' : 'input'
+                }
                 autoComplete="current-password"
                 placeholder="Enter your password"
                 value={password}
-                onChange={(event) => setPassword(event.target.value)}
+                onChange={(event) => {
+                  setPassword(event.target.value)
+                  if (fieldErrors.password) {
+                    setFieldErrors((prev) => ({ ...prev, password: undefined }))
+                  }
+                }}
+                aria-invalid={Boolean(fieldErrors.password)}
+                aria-describedby={
+                  fieldErrors.password
+                    ? 'sign-in-password-error'
+                    : 'sign-in-password-help'
+                }
                 required
                 disabled={isSubmitting}
               />
+              {fieldErrors.password ? (
+                <p
+                  id="sign-in-password-error"
+                  className="field__error"
+                  role="alert"
+                >
+                  {fieldErrors.password}
+                </p>
+              ) : (
+                <p id="sign-in-password-help" className="field__helper">
+                  Use the email and password you registered with.
+                </p>
+              )}
             </div>
 
             <button

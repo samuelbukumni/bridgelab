@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { IconClock, IconShield } from '../components/Icons'
+import {
+  IconChatBubble,
+  IconChevronDown,
+  IconClipboard,
+  IconClock,
+  IconCodeBadge,
+  IconRefresh,
+  IconShield,
+} from '../components/Icons'
 import { StatusBadge, type BadgeTone } from '../components/StatusBadge'
 import type {
   HelpRequestRow,
@@ -76,6 +84,10 @@ function grantTone(status: PermissionGrantRow['status']): BadgeTone {
   }
 }
 
+function formatGrantScope(scope: string): string {
+  return scope === 'read_only' ? 'Read-only' : scope
+}
+
 export function ParticipantDashboard({
   currentUserId,
   selectedSession,
@@ -83,13 +95,16 @@ export function ParticipantDashboard({
   onSessionsChanged,
 }: ParticipantDashboardProps) {
   const [joinCode, setJoinCode] = useState('')
+  const [joinCodeError, setJoinCodeError] = useState<string | null>(null)
   const [isJoining, setIsJoining] = useState(false)
 
   const [helpTaskBySession, setHelpTaskBySession] = useState<
     Record<string, string>
   >({})
   const [helpMessage, setHelpMessage] = useState('')
+  const [helpMessageError, setHelpMessageError] = useState<string | null>(null)
   const [isSubmittingHelp, setIsSubmittingHelp] = useState(false)
+  const [mobileHelpOpen, setMobileHelpOpen] = useState(false)
 
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({})
   const [heartbeatState, setHeartbeatState] = useState<{
@@ -152,7 +167,9 @@ export function ParticipantDashboard({
       listSessionTasks(sessionId),
       listSessionHelpRequests(sessionId),
       listSessionPermissionGrants(sessionId),
-      instructorId ? listProfilesByIds([instructorId]) : Promise.resolve(okResult([])),
+      instructorId
+        ? listProfilesByIds([instructorId])
+        : Promise.resolve(okResult([])),
     ])
 
     const firstFailure = [tasksRes, helpRes, grantsRes].find((r) => !r.ok)
@@ -253,6 +270,12 @@ export function ParticipantDashboard({
     return map
   }, [currentUserId, progressRows])
 
+  const completedTasksCount = useMemo(
+    () =>
+      tasks.filter((t) => ownProgressByTaskId[t.id]?.status === 'done').length,
+    [ownProgressByTaskId, tasks],
+  )
+
   const taskTitleById = useMemo(() => {
     const map: Record<string, string> = {}
     for (const t of tasks) {
@@ -290,10 +313,11 @@ export function ParticipantDashboard({
     event.preventDefault()
     setActionError(null)
     setActionSuccess(null)
+    setJoinCodeError(null)
 
     const trimmed = joinCode.trim()
     if (!trimmed) {
-      setActionError('Enter the session join code shared by your instructor.')
+      setJoinCodeError('Enter the workshop join code shared by your instructor.')
       return
     }
 
@@ -308,7 +332,7 @@ export function ParticipantDashboard({
 
     setJoinCode('')
     onSelectSession(res.data.session_id)
-    setActionSuccess(`Joined session "${res.data.title}" as ${res.data.role}.`)
+    setActionSuccess(`Joined "${res.data.title}".`)
     await onSessionsChanged()
   }
 
@@ -355,10 +379,13 @@ export function ParticipantDashboard({
     if (!sessionId) return
     setActionError(null)
     setActionSuccess(null)
+    setHelpMessageError(null)
 
     const trimmed = helpMessage.trim()
     if (!trimmed) {
-      setActionError('Describe what is blocking you before requesting help.')
+      setHelpMessageError(
+        'Briefly describe where you are stuck so your instructor can help.',
+      )
       return
     }
 
@@ -376,7 +403,7 @@ export function ParticipantDashboard({
     }
 
     setHelpMessage('')
-    setActionSuccess('Help request queued for the instructor.')
+    setActionSuccess('Help request sent to your instructor.')
     if (selectedSession?.status === 'active') {
       void pulseHeartbeat(sessionId)
     }
@@ -415,7 +442,7 @@ export function ParticipantDashboard({
     setActionSuccess(
       decision === 'approve'
         ? 'Approved read-only access for 15 minutes. You can revoke it anytime.'
-        : 'Denied the instructor permission request.',
+        : 'Declined the permission request.',
     )
     if (sessionId && selectedSession?.status === 'active') {
       void pulseHeartbeat(sessionId)
@@ -433,9 +460,7 @@ export function ParticipantDashboard({
       setActionError(res.error)
       return
     }
-    setActionSuccess(
-      'Permission grant revoked immediately and recorded in the session audit log.',
-    )
+    setActionSuccess('Access revoked immediately and recorded in session log.')
     if (sessionId && selectedSession?.status === 'active') {
       void pulseHeartbeat(sessionId)
     }
@@ -444,18 +469,77 @@ export function ParticipantDashboard({
 
   const hasPendingGrant = pendingGrants.length > 0
 
+  const renderJoinForm = (primaryCta: boolean) => (
+    <form
+      className="stack stack--sm"
+      onSubmit={handleJoinSession}
+      noValidate
+      id="participant-join-form"
+    >
+      <div className="field">
+        <label htmlFor="participant-join-code">Join code</label>
+        <div className="inline-form">
+          <input
+            id="participant-join-code"
+            type="text"
+            className={
+              joinCodeError
+                ? 'input input--mono input--error'
+                : 'input input--mono'
+            }
+            placeholder="K7M4-Q9PX"
+            value={joinCode}
+            onChange={(e) => {
+              setJoinCode(e.target.value.toUpperCase())
+              if (joinCodeError) setJoinCodeError(null)
+            }}
+            aria-invalid={Boolean(joinCodeError)}
+            aria-describedby={
+              joinCodeError
+                ? 'participant-join-error'
+                : 'participant-join-help'
+            }
+            maxLength={32}
+            disabled={isJoining}
+            autoComplete="off"
+          />
+          <button
+            type="submit"
+            id="participant-join-submit"
+            className={
+              primaryCta
+                ? 'btn btn--primary btn--sm'
+                : 'btn btn--subtle btn--sm'
+            }
+            disabled={isJoining}
+          >
+            {isJoining ? 'Joining…' : 'Join session'}
+          </button>
+        </div>
+        {joinCodeError ? (
+          <p id="participant-join-error" className="field__error" role="alert">
+            {joinCodeError}
+          </p>
+        ) : (
+          <p id="participant-join-help" className="field__helper">
+            Codes are case-insensitive and valid while the workshop is live.
+          </p>
+        )}
+      </div>
+    </form>
+  )
+
   return (
     <div className="stack stack--lg" id="participant-dashboard">
       <div className="console-header">
-        <div>
-          <p className="mono-label mono-label--amber">Participant</p>
+        <div className="console-header__copy">
           <h1 className="console-header__title">
-            {selectedSession ? selectedSession.title : 'Join a Live Session'}
+            {selectedSession ? selectedSession.title : 'Join a live session'}
           </h1>
           <p className="console-header__desc">
             {selectedSession?.description
               ? selectedSession.description
-              : 'Enter your instructor’s join code to view workshop tasks, track progress, ask for help, and manage read-only access.'}
+              : 'Enter your workshop join code to follow tasks, share progress, and ask for help.'}
           </p>
         </div>
 
@@ -472,7 +556,7 @@ export function ParticipantDashboard({
               dot
             >
               {heartbeatError
-                ? 'Heartbeat failed'
+                ? 'Presence offline'
                 : lastHeartbeatAt
                   ? `Active ${formatRelativeAge(lastHeartbeatAt, effectiveNowMs)}`
                   : 'Connecting…'}
@@ -484,6 +568,7 @@ export function ParticipantDashboard({
               onClick={() => void poll.refresh()}
               disabled={poll.isLoading || poll.isRefreshing}
             >
+              <IconRefresh size={14} />
               {poll.isRefreshing ? 'Syncing…' : 'Refresh'}
             </button>
           </div>
@@ -502,7 +587,7 @@ export function ParticipantDashboard({
         </div>
       )}
 
-      {/* High-priority consent banners when instructor requests or holds active access */}
+      {/* Calm permission banners when instructor requests or holds active access */}
       {pendingGrants.map((grant, index) => (
         <section
           key={grant.id}
@@ -513,14 +598,12 @@ export function ParticipantDashboard({
           <div className="panel__header">
             <div className="consent-card__head">
               <span className="consent-icon-wrap" aria-hidden="true">
-                <IconShield size={20} />
+                <IconShield size={18} />
               </span>
               <div>
-                <p className="mono-label mono-label--amber">
-                  Permission requested
-                </p>
+                <p className="eyebrow">Permission requested</p>
                 <h2 id={`pending-grant-${grant.id}`} className="panel__title">
-                  {instructorDisplayName} asked for a read-only look
+                  {instructorDisplayName} asked for read-only access
                 </h2>
               </div>
             </div>
@@ -528,9 +611,8 @@ export function ParticipantDashboard({
           </div>
           <p className="panel__description">
             Approving lets {instructorDisplayName} view your task statuses,
-            personal notes, and help messages for <strong>15 minutes</strong>.
-            No remote desktop or terminal access exists, and you can revoke
-            access anytime with one click.
+            notes, and help messages for 15 minutes. No screen or terminal
+            access exists, and you can revoke access anytime.
           </p>
           <div className="cell-actions">
             <button
@@ -546,7 +628,7 @@ export function ParticipantDashboard({
             >
               {busyKey === `decide-${grant.id}`
                 ? 'Approving…'
-                : 'Approve (15 min)'}
+                : 'Approve for 15 min'}
             </button>
             <button
               type="button"
@@ -555,7 +637,7 @@ export function ParticipantDashboard({
               disabled={busyKey === `decide-${grant.id}`}
               onClick={() => void handleDecidePermission(grant.id, 'deny')}
             >
-              Decline request
+              Decline
             </button>
           </div>
         </section>
@@ -564,35 +646,38 @@ export function ParticipantDashboard({
       {activeApprovedGrants.map((grant) => (
         <section
           key={grant.id}
-          className="panel panel--attention"
+          className="permission-banner"
           role="status"
           aria-labelledby={`active-grant-${grant.id}`}
         >
-          <div className="panel__header">
-            <div className="consent-card__head">
-              <span className="consent-icon-wrap" aria-hidden="true">
-                <IconShield size={20} />
-              </span>
-              <div>
-                <p className="mono-label mono-label--amber">
-                  Read-only access active
-                </p>
-                <h2 id={`active-grant-${grant.id}`} className="panel__title">
-                  {instructorDisplayName} can view your progress &amp; notes
-                </h2>
-              </div>
+          <div className="permission-banner__main">
+            <span className="consent-icon-wrap" aria-hidden="true">
+              <IconShield size={18} />
+            </span>
+            <div className="permission-banner__copy">
+              <h2
+                id={`active-grant-${grant.id}`}
+                className="permission-banner__title"
+              >
+                {instructorDisplayName} has read-only access
+              </h2>
+              <p className="permission-banner__meta">
+                Task statuses &amp; notes only · Approved{' '}
+                <span className="mono-text">
+                  {formatClockTime(grant.decided_at)}
+                </span>{' '}
+                · Expires{' '}
+                <span className="mono-text">
+                  {formatClockTime(grant.expires_at)}
+                </span>
+              </p>
             </div>
-            <span className="countdown-pill">
-              <IconClock size={16} />
+          </div>
+          <div className="permission-banner__right">
+            <span className="countdown-pill mono-text">
+              <IconClock size={14} />
               {formatCountdown(grant.expires_at, effectiveNowMs)} left
             </span>
-          </div>
-          <div className="callout__row">
-            <p className="panel__description">
-              Approved at {formatClockTime(grant.decided_at)} · expires at{' '}
-              {formatClockTime(grant.expires_at)}. Revoking ends access
-              immediately.
-            </p>
             <button
               type="button"
               id={`revoke-grant-${grant.id}`}
@@ -600,90 +685,80 @@ export function ParticipantDashboard({
               disabled={busyKey === `revoke-${grant.id}`}
               onClick={() => void handleRevokePermission(grant.id)}
             >
-              {busyKey === `revoke-${grant.id}`
-                ? 'Revoking…'
-                : 'Revoke access now'}
+              {busyKey === `revoke-${grant.id}` ? 'Revoking…' : 'Revoke access'}
             </button>
           </div>
         </section>
       ))}
 
-      <section className="panel" aria-labelledby="participant-join-heading">
-        <div className="panel__header">
-          <div>
-            <p className="mono-label">Join workshop</p>
-            <h2 id="participant-join-heading" className="panel__title">
-              Enter a join code
-            </h2>
+      {/* Prominent join card when not in a session; compact collapsible disclosure once joined */}
+      {!selectedSession ? (
+        <section className="panel" aria-labelledby="participant-join-heading">
+          <div className="panel__header">
+            <div>
+              <h2 id="participant-join-heading" className="panel__title">
+                Enter your join code
+              </h2>
+              <p className="panel__subtitle">
+                Ask your instructor for the active session code to begin.
+              </p>
+            </div>
           </div>
-          <StatusBadge tone="neutral">Case-insensitive</StatusBadge>
-        </div>
-
-        <form
-          className="inline-form"
-          onSubmit={handleJoinSession}
-          id="participant-join-form"
-        >
-          <label htmlFor="participant-join-code" className="sr-only">
-            Session join code
-          </label>
-          <input
-            id="participant-join-code"
-            type="text"
-            className="input input--mono"
-            placeholder="K7M4-Q9PX"
-            value={joinCode}
-            onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-            maxLength={32}
-            disabled={isJoining}
-            autoComplete="off"
-          />
-          <button
-            type="submit"
-            id="participant-join-submit"
-            className={
-              !selectedSession && !hasPendingGrant
-                ? 'btn btn--primary btn--sm'
-                : 'btn btn--subtle btn--sm'
-            }
-            disabled={isJoining}
-          >
-            {isJoining ? 'Joining…' : 'Join session'}
-          </button>
-        </form>
-      </section>
+          {renderJoinForm(!hasPendingGrant)}
+        </section>
+      ) : (
+        <details className="disclosure-card">
+          <summary className="disclosure-card__summary">
+            <div className="disclosure-card__left">
+              <span className="disclosure-card__title">
+                Join another session
+              </span>
+              <span className="disclosure-card__meta">
+                Enter a new workshop join code
+              </span>
+            </div>
+            <IconChevronDown size={16} className="disclosure-card__chevron" />
+          </summary>
+          <div className="disclosure-card__body">{renderJoinForm(false)}</div>
+        </details>
+      )}
 
       {selectedSession && poll.error && !poll.notConnected && (
         <div className="callout callout--error" role="alert">
           <div className="callout__row">
             <span>
-              <strong>Failed to load session workspace:</strong> {poll.error}
+              <strong>Could not load workshop workspace:</strong> {poll.error}
             </span>
             <button
               type="button"
               className="btn-text"
               onClick={() => void poll.refresh()}
             >
-              Retry
+              Try again
             </button>
           </div>
         </div>
       )}
+
       {!selectedSession ? (
         <div className="empty-state">
+          <span className="empty-state__icon" aria-hidden="true">
+            <IconCodeBadge size={22} />
+          </span>
           <p className="empty-state__title">No session joined yet</p>
           <p className="empty-state__desc">
-            Enter a join code above to load your instructor&apos;s checklist,
-            share your progress, and ask for help whenever you need a hand.
+            Enter a join code above to load your tasks, track progress, and
+            request help whenever you need it.
           </p>
         </div>
       ) : poll.isLoading && !poll.data ? (
-        <div className="empty-state" role="status">
-          <p className="empty-state__title">Loading session workspace…</p>
-          <p className="empty-state__desc">
-            Fetching workshop tasks, your progress, help requests, and
-            permission history.
-          </p>
+        <div className="panel" role="status" aria-label="Loading tasks">
+          <div className="skeleton-stack">
+            <div className="skeleton-line skeleton-line--sm" />
+            <div className="skeleton-row" />
+            <div className="skeleton-row" />
+            <div className="skeleton-row" />
+          </div>
         </div>
       ) : (
         <>
@@ -694,22 +769,46 @@ export function ParticipantDashboard({
             >
               <div className="panel__header">
                 <div>
-                  <p className="mono-label">Your checklist · 4s sync</p>
                   <h2 id="participant-tasks-heading" className="panel__title">
-                    Assigned tasks ({tasks.length})
+                    Workshop tasks ({completedTasksCount}/{tasks.length} done)
                   </h2>
+                  <p className="panel__subtitle">
+                    Ends{' '}
+                    <span className="mono-text">
+                      {formatShortDateTime(selectedSession.expires_at)}
+                    </span>{' '}
+                    · syncs every 4s
+                  </p>
                 </div>
-                <span className="row-item__meta">
-                  Ends {formatShortDateTime(selectedSession.expires_at)}
-                </span>
+                {tasks.length > 0 && (
+                  <div className="participant-progress-pill">
+                    <div
+                      className="progress-bar progress-bar--sm"
+                      aria-hidden="true"
+                    >
+                      <div
+                        className="progress-bar__fill"
+                        style={{
+                          width: `${Math.round((completedTasksCount / tasks.length) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                    <span className="progress-fraction tabular">
+                      {Math.round((completedTasksCount / tasks.length) * 100)}%
+                    </span>
+                  </div>
+                )}
               </div>
 
               {tasks.length === 0 ? (
                 <div className="empty-state">
+                  <span className="empty-state__icon" aria-hidden="true">
+                    <IconClipboard size={20} />
+                  </span>
                   <p className="empty-state__title">No tasks published yet</p>
                   <p className="empty-state__desc">
-                    Your instructor has not added tasks yet. This list refreshes
-                    automatically every few seconds.
+                    Your instructor has not added steps yet. New tasks appear
+                    automatically.
                   </p>
                 </div>
               ) : (
@@ -737,14 +836,14 @@ export function ParticipantDashboard({
                         }
                       >
                         <div className="row-item__top">
-                          <div>
-                            <span className="mono-label">
-                              Step {String(idx + 1).padStart(2, '0')}
+                          <div className="snapshot-item__title-wrap">
+                            <span className="step-num-inline tabular">
+                              {String(idx + 1).padStart(2, '0')}
                             </span>
                             <h3 className="row-item__title">{task.title}</h3>
                           </div>
                           {row && (
-                            <span className="row-item__meta tabular">
+                            <span className="timestamp-text mono-text">
                               Saved {formatClockTime(row.updated_at)}
                             </span>
                           )}
@@ -778,7 +877,7 @@ export function ParticipantDashboard({
                           ))}
                         </div>
 
-                        <div className="inline-form">
+                        <div className="note-row">
                           <label
                             htmlFor={`task-note-${task.id}`}
                             className="sr-only"
@@ -789,7 +888,7 @@ export function ParticipantDashboard({
                             id={`task-note-${task.id}`}
                             type="text"
                             className="input"
-                            placeholder="Optional note or error message (visible to your session instructor)"
+                            placeholder="Add a note or error output for your instructor"
                             value={currentNote}
                             onChange={(e) =>
                               setNoteDrafts((prev) => ({
@@ -802,7 +901,7 @@ export function ParticipantDashboard({
                           />
                           <button
                             type="button"
-                            className="btn-text btn-text--amber"
+                            className="btn btn--subtle btn--sm note-row__save"
                             disabled={isSaving || !noteDirty}
                             onClick={() =>
                               void handleProgressUpdate(
@@ -823,144 +922,186 @@ export function ParticipantDashboard({
             </section>
 
             <section
-              className="panel"
+              id="participant-help-section"
+              className={
+                mobileHelpOpen
+                  ? 'panel panel--collapsible-mobile panel--mobile-open'
+                  : 'panel panel--collapsible-mobile'
+              }
               aria-labelledby="participant-help-heading"
             >
-              <div className="panel__header">
-                <div>
-                  <p className="mono-label mono-label--amber">Need a hand?</p>
+              <div className="panel__header panel__header--nowrap">
+                <div className="panel__header-copy">
                   <h2 id="participant-help-heading" className="panel__title">
-                    Ask instructor for help
+                    Ask for help
                   </h2>
+                  <p className="panel__subtitle">
+                    Queue a quiet request without interrupting the room.
+                  </p>
                 </div>
+                <button
+                  type="button"
+                  className="mobile-collapse-toggle"
+                  aria-expanded={mobileHelpOpen}
+                  onClick={() => setMobileHelpOpen((prev) => !prev)}
+                >
+                  <span>{mobileHelpOpen ? 'Hide' : 'Open'}</span>
+                  <IconChevronDown
+                    size={15}
+                    className={mobileHelpOpen ? 'chev chev--open' : 'chev'}
+                  />
+                </button>
               </div>
 
-              <form
-                className="stack"
-                onSubmit={handleRequestHelp}
-                id="participant-help-form"
-              >
-                <div className="field">
-                  <label htmlFor="help-task-select">
-                    <span>Related step</span>
-                    <span className="field__hint">optional</span>
-                  </label>
-                  <select
-                    id="help-task-select"
-                    className="select"
-                    value={helpTaskId}
-                    onChange={(e) => {
-                      if (!sessionId) return
-                      const value = e.target.value
-                      setHelpTaskBySession((prev) => ({
-                        ...prev,
-                        [sessionId]: value,
-                      }))
-                    }}
-                    disabled={isSubmittingHelp}
-                  >
-                    <option value="">General workshop question</option>
-                    {tasks.map((t, idx) => (
-                      <option key={t.id} value={t.id}>
-                        Step {idx + 1}: {t.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div className="panel__collapsible-body">
+                <form
+                  className="stack"
+                  onSubmit={handleRequestHelp}
+                  noValidate
+                  id="participant-help-form"
+                >
+                  <div className="field">
+                    <label htmlFor="help-task-select">
+                      <span>Related step</span>
+                      <span className="field__optional">Optional</span>
+                    </label>
+                    <select
+                      id="help-task-select"
+                      className="select"
+                      value={helpTaskId}
+                      onChange={(e) => {
+                        if (!sessionId) return
+                        const value = e.target.value
+                        setHelpTaskBySession((prev) => ({
+                          ...prev,
+                          [sessionId]: value,
+                        }))
+                      }}
+                      disabled={isSubmittingHelp}
+                    >
+                      <option value="">General workshop question</option>
+                      {tasks.map((t, idx) => (
+                        <option key={t.id} value={t.id}>
+                          Step {idx + 1}: {t.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                <div className="field">
-                  <label htmlFor="help-message-input">
-                    What is blocking you?
-                  </label>
-                  <textarea
-                    id="help-message-input"
-                    className="textarea"
-                    placeholder="Share the error message or step where you got stuck…"
-                    value={helpMessage}
-                    onChange={(e) => setHelpMessage(e.target.value)}
-                    maxLength={2000}
-                    disabled={isSubmittingHelp}
-                    required
-                  />
-                </div>
-
-                <div>
-                  <button
-                    type="submit"
-                    id="participant-request-help-btn"
-                    className={
-                      !hasPendingGrant
-                        ? 'btn btn--primary btn--sm'
-                        : 'btn btn--subtle btn--sm'
-                    }
-                    disabled={
-                      isSubmittingHelp || selectedSession.status !== 'active'
-                    }
-                  >
-                    {isSubmittingHelp ? 'Sending…' : 'Send help request'}
-                  </button>
-                </div>
-              </form>
-
-              <div className="stack">
-                <span className="mono-label">
-                  My help requests ({helpRequests.length})
-                </span>
-                {helpRequests.length === 0 ? (
-                  <p className="row-item__meta">
-                    No help requests submitted in this session.
-                  </p>
-                ) : (
-                  helpRequests.map((hr) => (
-                    <div
-                      key={hr.id}
+                  <div className="field">
+                    <label htmlFor="help-message-input">
+                      What is blocking you?
+                    </label>
+                    <textarea
+                      id="help-message-input"
                       className={
-                        hr.status === 'open'
-                          ? 'row-item row-item--attention'
-                          : 'row-item'
+                        helpMessageError
+                          ? 'textarea input--error'
+                          : 'textarea'
+                      }
+                      placeholder="Paste the error message or explain where you got stuck…"
+                      value={helpMessage}
+                      onChange={(e) => {
+                        setHelpMessage(e.target.value)
+                        if (helpMessageError) setHelpMessageError(null)
+                      }}
+                      aria-invalid={Boolean(helpMessageError)}
+                      aria-describedby={
+                        helpMessageError ? 'help-message-error' : undefined
+                      }
+                      maxLength={2000}
+                      disabled={isSubmittingHelp}
+                      required
+                    />
+                    {helpMessageError && (
+                      <p
+                        id="help-message-error"
+                        className="field__error"
+                        role="alert"
+                      >
+                        {helpMessageError}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <button
+                      type="submit"
+                      id="participant-request-help-btn"
+                      className={
+                        !hasPendingGrant
+                          ? 'btn btn--primary btn--sm'
+                          : 'btn btn--subtle btn--sm'
+                      }
+                      disabled={
+                        isSubmittingHelp || selectedSession.status !== 'active'
                       }
                     >
-                      <div className="row-item__top">
-                        <StatusBadge
-                          tone={
-                            hr.status === 'resolved'
-                              ? 'ready'
-                              : hr.status === 'claimed'
-                                ? 'info'
-                                : 'warning'
-                          }
-                          dot={hr.status === 'resolved'}
-                        >
-                          {hr.status}
-                        </StatusBadge>
-                        <span className="row-item__meta tabular">
-                          {formatClockTime(hr.created_at)}
-                        </span>
-                      </div>
-                      {hr.task_id && (
-                        <span className="row-item__meta">
-                          Step:{' '}
-                          {taskTitleById[hr.task_id] ?? shortId(hr.task_id)}
-                        </span>
-                      )}
-                      <p className="row-item__body">{hr.message}</p>
-                      {hr.status !== 'resolved' && (
-                        <div>
-                          <button
-                            type="button"
-                            className="btn-text"
-                            disabled={busyKey === `resolve-${hr.id}`}
-                            onClick={() => void handleResolveHelp(hr.id)}
+                      {isSubmittingHelp ? 'Sending…' : 'Send help request'}
+                    </button>
+                  </div>
+                </form>
+
+                <div className="stack stack--sm">
+                  <h3 className="subpanel-heading">
+                    Your requests ({helpRequests.length})
+                  </h3>
+                  {helpRequests.length === 0 ? (
+                    <p className="muted-copy">
+                      No help requests sent in this session.
+                    </p>
+                  ) : (
+                    helpRequests.map((hr) => (
+                      <div
+                        key={hr.id}
+                        className={
+                          hr.status === 'open'
+                            ? 'row-item row-item--attention'
+                            : 'row-item'
+                        }
+                      >
+                        <div className="row-item__top">
+                          <StatusBadge
+                            tone={
+                              hr.status === 'resolved'
+                                ? 'ready'
+                                : hr.status === 'claimed'
+                                  ? 'info'
+                                  : 'warning'
+                            }
+                            dot={hr.status === 'resolved'}
                           >
-                            {busyKey === `resolve-${hr.id}`
-                              ? 'Resolving…'
-                              : 'Mark resolved'}
-                          </button>
+                            {hr.status}
+                          </StatusBadge>
+                          <span className="timestamp-text mono-text">
+                            {formatClockTime(hr.created_at)}
+                          </span>
                         </div>
-                      )}
-                    </div>
-                  ))
-                )}
+                        {hr.task_id && (
+                          <span className="muted-copy">
+                            Step:{' '}
+                            {taskTitleById[hr.task_id] ?? shortId(hr.task_id)}
+                          </span>
+                        )}
+                        <p className="row-item__body">{hr.message}</p>
+                        {hr.status !== 'resolved' && (
+                          <div>
+                            <button
+                              type="button"
+                              className="btn-text"
+                              disabled={busyKey === `resolve-${hr.id}`}
+                              onClick={() => void handleResolveHelp(hr.id)}
+                            >
+                              {busyKey === `resolve-${hr.id}`
+                                ? 'Resolving…'
+                                : 'Mark resolved'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
             </section>
           </div>
@@ -971,40 +1112,39 @@ export function ParticipantDashboard({
           >
             <div className="panel__header">
               <div>
-                <p className="mono-label">Consent history</p>
                 <h2
                   id="participant-permissions-heading"
                   className="panel__title"
                 >
                   Permission history ({grants.length})
                 </h2>
+                <p className="panel__subtitle">
+                  Every request, approval, and revocation in this session is
+                  logged automatically.
+                </p>
               </div>
             </div>
-            <p className="panel__description">
-              Every approval, denial, and revocation is recorded automatically so
-              you always know who viewed your task progress and when.
-            </p>
 
             {grants.length === 0 ? (
               <div className="empty-state">
-                <p className="empty-state__title">
-                  No permission requests received
-                </p>
+                <span className="empty-state__icon" aria-hidden="true">
+                  <IconShield size={20} />
+                </span>
+                <p className="empty-state__title">No permission requests yet</p>
                 <p className="empty-state__desc">
-                  If your instructor requests read-only access to help with a
-                  task, you will see it here and at the top of your workspace to
-                  approve or decline.
+                  If your instructor requests read-only access to help, you can
+                  approve or decline it here.
                 </p>
               </div>
             ) : (
               <div className="table-wrap">
-                <table className="data-table">
+                <table className="data-table responsive-table">
                   <thead>
                     <tr>
                       <th>Requested</th>
                       <th>Scope</th>
                       <th>Status</th>
-                      <th>Countdown / Decided</th>
+                      <th>Time / Countdown</th>
                       <th>Control</th>
                     </tr>
                   </thead>
@@ -1021,11 +1161,16 @@ export function ParticipantDashboard({
 
                       return (
                         <tr key={grant.id}>
-                          <td className="cell-mono tabular">
+                          <td
+                            className="cell-mono tabular"
+                            data-label="Requested"
+                          >
                             {formatClockTime(grant.requested_at)}
                           </td>
-                          <td className="cell-mono">{grant.scope}</td>
-                          <td>
+                          <td data-label="Scope">
+                            {formatGrantScope(grant.scope)}
+                          </td>
+                          <td data-label="Status">
                             <StatusBadge
                               tone={grantTone(displayStatus)}
                               dot={displayStatus === 'approved'}
@@ -1033,10 +1178,13 @@ export function ParticipantDashboard({
                               {displayStatus}
                             </StatusBadge>
                           </td>
-                          <td className="cell-mono tabular">
+                          <td
+                            className="cell-mono tabular"
+                            data-label="Countdown"
+                          >
                             {active ? (
-                              <span className="countdown-pill">
-                                <IconClock size={14} />
+                              <span className="countdown-pill countdown-pill--compact mono-text">
+                                <IconClock size={13} />
                                 {formatCountdown(
                                   grant.expires_at,
                                   effectiveNowMs,
@@ -1048,7 +1196,7 @@ export function ParticipantDashboard({
                               'Pending'
                             )}
                           </td>
-                          <td>
+                          <td data-label="Control">
                             {grant.status === 'requested' ? (
                               <div className="cell-actions">
                                 <button
@@ -1090,7 +1238,7 @@ export function ParticipantDashboard({
                                 Revoke
                               </button>
                             ) : (
-                              <span className="row-item__meta">—</span>
+                              <span className="muted-dash">—</span>
                             )}
                           </td>
                         </tr>
@@ -1112,17 +1260,33 @@ export function ParticipantDashboard({
       <div className="mobile-sticky-bar">
         <button
           type="button"
-          className="btn btn--primary"
+          className="btn btn--primary btn--lg"
           onClick={() => {
-            const targetId = selectedSession
-              ? 'help-message-input'
-              : 'participant-join-code'
-            const el = document.getElementById(targetId)
-            el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-            el?.focus()
+            if (selectedSession) {
+              setMobileHelpOpen(true)
+              window.requestAnimationFrame(() => {
+                const el = document.getElementById('help-message-input')
+                el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                el?.focus()
+              })
+            } else {
+              const el = document.getElementById('participant-join-code')
+              el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+              el?.focus()
+            }
           }}
         >
-          {selectedSession ? 'Ask for help' : 'Enter join code'}
+          {selectedSession ? (
+            <>
+              <IconChatBubble size={16} />
+              Ask for help
+            </>
+          ) : (
+            <>
+              <IconCodeBadge size={17} />
+              Enter join code
+            </>
+          )}
         </button>
       </div>
     </div>
