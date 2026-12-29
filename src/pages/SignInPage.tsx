@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { IconAlert } from '../components/Icons'
+import { IconAlert, IconEye, IconEyeOff } from '../components/Icons'
 import { Navbar } from '../components/Navbar'
 import { authConfig, signInWithEmail, useAuthSession } from '../lib/auth'
 import { resolveUserDisplayName } from '../lib/format'
@@ -20,6 +20,7 @@ export function SignInPage() {
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<SignInFieldErrors>({})
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -50,30 +51,27 @@ export function SignInPage() {
     }
 
     setIsSubmitting(true)
-    const result = await signInWithEmail({
-      email: trimmedEmail,
-      password,
-    })
+    try {
+      const result = await signInWithEmail({
+        email: trimmedEmail,
+        password,
+      })
 
-    if (!result.ok) {
-      setIsSubmitting(false)
-      setErrorMessage(result.error ?? 'Sign-in failed. Please try again.')
-      return
-    }
+      if (!result.ok || !result.signedIn) {
+        setErrorMessage(result.error ?? 'Sign-in failed. Please try again.')
+        return
+      }
 
-    if (result.signedIn) {
       const displayName = resolveUserDisplayName(
         result.user ?? { email: trimmedEmail },
       )
       if (displayName) {
         await upsertOwnProfile(displayName, result.user?.id)
       }
-      setIsSubmitting(false)
       navigate(nextPath, { replace: true })
-      return
+    } finally {
+      setIsSubmitting(false)
     }
-
-    setIsSubmitting(false)
   }
 
   return (
@@ -168,31 +166,47 @@ export function SignInPage() {
 
             <div className="field">
               <label htmlFor="sign-in-password">Password</label>
-              <input
-                id="sign-in-password"
-                name="password"
-                type="password"
-                className={
-                  fieldErrors.password ? 'input input--error' : 'input'
-                }
-                autoComplete="current-password"
-                placeholder="Enter your password"
-                value={password}
-                onChange={(event) => {
-                  setPassword(event.target.value)
-                  if (fieldErrors.password) {
-                    setFieldErrors((prev) => ({ ...prev, password: undefined }))
+              <div className="password-input-wrap">
+                <input
+                  id="sign-in-password"
+                  name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  className={
+                    fieldErrors.password
+                      ? 'input input--with-toggle input--error'
+                      : 'input input--with-toggle'
                   }
-                }}
-                aria-invalid={Boolean(fieldErrors.password)}
-                aria-describedby={
-                  fieldErrors.password
-                    ? 'sign-in-password-error'
-                    : 'sign-in-password-help'
-                }
-                required
-                disabled={isSubmitting}
-              />
+                  autoComplete="current-password"
+                  placeholder="Enter your password"
+                  value={password}
+                  onChange={(event) => {
+                    setPassword(event.target.value)
+                    if (fieldErrors.password) {
+                      setFieldErrors((prev) => ({ ...prev, password: undefined }))
+                    }
+                  }}
+                  aria-invalid={Boolean(fieldErrors.password)}
+                  aria-describedby={
+                    fieldErrors.password
+                      ? 'sign-in-password-error'
+                      : 'sign-in-password-help'
+                  }
+                  required
+                  disabled={isSubmitting}
+                />
+                <button
+                  type="button"
+                  id="sign-in-password-toggle"
+                  className="password-toggle-btn"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  aria-controls="sign-in-password"
+                  disabled={isSubmitting}
+                >
+                  {showPassword ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                </button>
+              </div>
               {fieldErrors.password ? (
                 <p
                   id="sign-in-password-error"
