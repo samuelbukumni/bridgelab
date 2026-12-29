@@ -40,6 +40,13 @@ export interface AuthConfigStatus {
   configWarning: string | null
 }
 
+export type AuthErrorAction = 'sign-up' | 'sign-in'
+
+export interface FormattedAuthError {
+  message: string
+  action?: AuthErrorAction
+}
+
 export interface AuthActionResult {
   ok: boolean
   signedIn: boolean
@@ -47,6 +54,7 @@ export interface AuthActionResult {
   requiresVerification?: boolean
   requiresTwoFactor?: boolean
   error: string | null
+  errorAction?: AuthErrorAction | null
 }
 
 const AUTH_REQUEST_TIMEOUT_MS = 20_000
@@ -275,21 +283,36 @@ function syncSignedInStore(session: Session): void {
   }
 }
 
-export function formatAuthError(error: unknown): string {
+const MSG_ACCOUNT_NOT_FOUND =
+  'No account found with this email. Create an account first, or check the email spelling.'
+const MSG_WRONG_PASSWORD =
+  'Wrong password for this email. Try again or reset your password.'
+const MSG_WRONG_PASSWORD_OR_NO_ACCOUNT =
+  'Wrong password for this email, or no account exists with this email yet. Try again, or create an account first.'
+const MSG_INVALID_EMAIL = 'That email address does not look complete.'
+const MSG_NETWORK_UNREACHABLE =
+  'We could not reach BridgeLab servers. Check your connection and try again in a moment.'
+const MSG_RATE_LIMITED = 'Too many attempts. Wait a minute and try again.'
+const MSG_EMAIL_NOT_VERIFIED =
+  'Please verify your email address before signing in. Check your inbox for the verification link.'
+const MSG_EMAIL_ALREADY_EXISTS =
+  'An account with this email already exists. Sign in instead.'
+const MSG_WEAK_PASSWORD = 'Password must be at least 8 characters long.'
+const MSG_SERVER_OR_UNKNOWN =
+  'Something went wrong on our side. Try again; if it keeps happening, note the time.'
+
+export function classifyAuthError(error: unknown): FormattedAuthError {
   if (!error) {
-    return 'No error details were returned by the authentication service. Please try again.'
+    return { message: MSG_SERVER_OR_UNKNOWN }
   }
 
   logSafeAuthError(error)
 
   if (isAuthRetryableFetchError(error)) {
-    if (isTimeoutError(error)) {
-      return 'The authentication request timed out. Check your connection and try again.'
-    }
     if (typeof error.status === 'number' && error.status >= 500) {
-      return `The BridgeLab authentication server is temporarily unavailable (HTTP ${error.status}). Please try again in a moment.`
+      return { message: MSG_SERVER_OR_UNKNOWN }
     }
-    return 'Unable to reach BridgeLab over the network. Check your internet connection and try again.'
+    return { message: MSG_NETWORK_UNREACHABLE }
   }
 
   if (isAuthError(error)) {
@@ -303,19 +326,35 @@ export function formatAuthError(error: unknown): string {
       status === 408 ||
       status === 504
     ) {
-      return 'The authentication request timed out. Please try again in a moment.'
+      return { message: MSG_NETWORK_UNREACHABLE }
     }
 
     if (
-      error.name === 'AuthInvalidCredentialsError' ||
-      normalizedCode === 'invalid_email_or_password' ||
-      normalizedCode === 'invalid_credentials' ||
-      normalizedCode === 'invalid_password' ||
       normalizedCode === 'user_not_found' ||
       normalizedCode === 'account_not_found' ||
       normalizedCode === 'credential_account_not_found'
     ) {
-      return 'Invalid email address or password. Check your credentials and try again.'
+      return {
+        message: MSG_ACCOUNT_NOT_FOUND,
+        action: 'sign-up',
+      }
+    }
+
+    if (
+      normalizedCode === 'invalid_password' ||
+      error.name === 'AuthInvalidCredentialsError'
+    ) {
+      return { message: MSG_WRONG_PASSWORD }
+    }
+
+    if (
+      normalizedCode === 'invalid_email_or_password' ||
+      normalizedCode === 'invalid_credentials'
+    ) {
+      return {
+        message: MSG_WRONG_PASSWORD_OR_NO_ACCOUNT,
+        action: 'sign-up',
+      }
     }
 
     if (
@@ -323,7 +362,10 @@ export function formatAuthError(error: unknown): string {
       normalizedCode === 'user_already_exists' ||
       normalizedCode === 'user_already_exists_use_another_email'
     ) {
-      return 'An account with this email address already exists. Try signing in instead.'
+      return {
+        message: MSG_EMAIL_ALREADY_EXISTS,
+        action: 'sign-in',
+      }
     }
 
     if (
@@ -331,18 +373,18 @@ export function formatAuthError(error: unknown): string {
       normalizedCode === 'weak_password' ||
       normalizedCode === 'password_too_short'
     ) {
-      return 'Password is too short. Use at least 8 characters and try again.'
+      return { message: MSG_WEAK_PASSWORD }
     }
 
     if (normalizedCode === 'password_too_long') {
-      return 'Password exceeds the maximum length allowed. Choose a shorter password and try again.'
+      return { message: 'Password must be 128 characters or fewer.' }
     }
 
     if (
       normalizedCode === 'email_not_confirmed' ||
       normalizedCode === 'email_not_verified'
     ) {
-      return 'Please verify your email address before signing in.'
+      return { message: MSG_EMAIL_NOT_VERIFIED }
     }
 
     if (
@@ -350,10 +392,7 @@ export function formatAuthError(error: unknown): string {
       normalizedCode === 'too_many_requests' ||
       status === 429
     ) {
-      if (typeof error.retryAfter === 'number' && error.retryAfter > 0) {
-        return `Too many attempts. Please wait ${error.retryAfter} seconds and try again.`
-      }
-      return 'Too many attempts. Please wait a moment and try again.'
+      return { message: MSG_RATE_LIMITED }
     }
 
     if (
@@ -361,14 +400,17 @@ export function formatAuthError(error: unknown): string {
       normalizedCode === 'email_and_password_not_enabled' ||
       normalizedCode === 'email_provider_disabled'
     ) {
-      return 'Email and password authentication is currently disabled on this backend.'
+      return {
+        message:
+          'Email and password sign-in is currently turned off on this server.',
+      }
     }
 
     if (
       normalizedCode === 'email_address_invalid' ||
       normalizedCode === 'invalid_email'
     ) {
-      return 'Please enter a valid email address.'
+      return { message: MSG_INVALID_EMAIL }
     }
 
     if (
@@ -376,26 +418,43 @@ export function formatAuthError(error: unknown): string {
       normalizedCode === 'validation_error' ||
       normalizedCode === 'bad_json'
     ) {
-      return 'The submitted email or password format was rejected. Check your input and try again.'
+      if (/\bemail\b/i.test(error.message)) {
+        return { message: MSG_INVALID_EMAIL }
+      }
+      if (/\bpassword\b/i.test(error.message)) {
+        return { message: MSG_WEAK_PASSWORD }
+      }
+      return {
+        message:
+          'Some details look incomplete or invalid. Check your email and password, then try again.',
+      }
     }
 
     if (
       normalizedCode === 'user_banned' ||
       normalizedCode === 'banned_user'
     ) {
-      return 'This account is currently restricted. Contact your administrator for help.'
+      return {
+        message:
+          'This account is currently disabled. Contact your administrator for help.',
+      }
     }
 
     if (normalizedCode === 'request_blocked') {
-      return 'This request was blocked by the backend firewall. Check your input and try again.'
+      return {
+        message:
+          'Your request was blocked by the security filter. Check what you entered and try again.',
+      }
     }
 
-    if (normalizedCode === 'token_mode_unsupported') {
-      return 'Sign-in succeeded on the server, but your browser did not receive the session header. Refresh the page or try another browser.'
-    }
-
-    if (isAuthSessionMissingError(error)) {
-      return 'Your sign-in could not establish a browser session. Ensure site storage is enabled and try again.'
+    if (
+      normalizedCode === 'token_mode_unsupported' ||
+      isAuthSessionMissingError(error)
+    ) {
+      return {
+        message:
+          'Your browser could not keep the sign-in session. Make sure site storage is allowed, refresh, and try again.',
+      }
     }
 
     if (
@@ -405,38 +464,32 @@ export function formatAuthError(error: unknown): string {
       normalizedCode === 'unexpected_failure' ||
       (status !== undefined && status >= 500)
     ) {
-      return status
-        ? `The BridgeLab authentication server returned an error (HTTP ${status}). Please try again shortly.`
-        : 'The BridgeLab authentication server encountered an internal error. Please try again shortly.'
+      return { message: MSG_SERVER_OR_UNKNOWN }
     }
 
     if (status === 401) {
-      return 'Invalid email address or password. Check your credentials and try again.'
+      return {
+        message: MSG_WRONG_PASSWORD_OR_NO_ACCOUNT,
+        action: 'sign-up',
+      }
     }
 
-    if (status === 403) {
-      return 'Authentication was refused by the server (HTTP 403). Check your account status or try again.'
-    }
-
-    if (status !== undefined && status > 0) {
-      return `Authentication failed (HTTP ${status}). Please check your details and try again.`
-    }
-
-    return 'The authentication service rejected this request. Please check your details and try again.'
-  }
-
-  if (isTimeoutError(error)) {
-    return 'The authentication request timed out. Check your connection and try again.'
+    return { message: MSG_SERVER_OR_UNKNOWN }
   }
 
   if (
-    error instanceof TypeError &&
-    /fetch|network|load failed/i.test(error.message)
+    isTimeoutError(error) ||
+    (error instanceof TypeError &&
+      /fetch|network|load failed/i.test(error.message))
   ) {
-    return 'Unable to reach BridgeLab over the network. Check your internet connection and try again.'
+    return { message: MSG_NETWORK_UNREACHABLE }
   }
 
-  return 'An unexpected browser error interrupted authentication. Refresh the page and try again.'
+  return { message: MSG_SERVER_OR_UNKNOWN }
+}
+
+export function formatAuthError(error: unknown): string {
+  return classifyAuthError(error).message
 }
 
 export async function signUpWithEmail(params: {
@@ -450,6 +503,7 @@ export async function signUpWithEmail(params: {
       signedIn: false,
       error:
         'Authentication backend is not connected in this environment yet. Configure VITE_AMPLIFY_BACKEND_URL (or run aws amplifygen3 local run) to enable live sign-up.',
+      errorAction: null,
     }
   }
 
@@ -464,10 +518,12 @@ export async function signUpWithEmail(params: {
     })
 
     if (error) {
+      const formatted = classifyAuthError(error)
       return {
         ok: false,
         signedIn: false,
-        error: formatAuthError(error),
+        error: formatted.message,
+        errorAction: formatted.action ?? null,
       }
     }
 
@@ -480,6 +536,7 @@ export async function signUpWithEmail(params: {
         signedIn: true,
         user: data.user ?? data.session.user ?? null,
         error: null,
+        errorAction: null,
       }
     }
 
@@ -489,12 +546,15 @@ export async function signUpWithEmail(params: {
       user: data.user ?? null,
       requiresVerification: true,
       error: null,
+      errorAction: null,
     }
   } catch (err) {
+    const formatted = classifyAuthError(err)
     return {
       ok: false,
       signedIn: false,
-      error: formatAuthError(err),
+      error: formatted.message,
+      errorAction: formatted.action ?? null,
     }
   }
 }
@@ -509,6 +569,7 @@ export async function signInWithEmail(params: {
       signedIn: false,
       error:
         'Authentication backend is not connected in this environment yet. Configure VITE_AMPLIFY_BACKEND_URL (or run aws amplifygen3 local run) to enable live sign-in.',
+      errorAction: null,
     }
   }
 
@@ -519,10 +580,12 @@ export async function signInWithEmail(params: {
     })
 
     if (error) {
+      const formatted = classifyAuthError(error)
       return {
         ok: false,
         signedIn: false,
-        error: formatAuthError(error),
+        error: formatted.message,
+        errorAction: formatted.action ?? null,
       }
     }
 
@@ -533,6 +596,7 @@ export async function signInWithEmail(params: {
         requiresTwoFactor: true,
         error:
           'Two-factor authentication is enabled for this account, which is not yet wired into the BridgeLab MVP sign-in screen.',
+        errorAction: null,
       }
     }
 
@@ -542,7 +606,8 @@ export async function signInWithEmail(params: {
         signedIn: false,
         user: data.user ?? null,
         error:
-          'Your credentials were accepted, but an active browser session could not be established. Check that site storage is enabled and try again.',
+          'Your browser could not keep the sign-in session. Make sure site storage is allowed, refresh, and try again.',
+        errorAction: null,
       }
     }
 
@@ -555,12 +620,15 @@ export async function signInWithEmail(params: {
       signedIn: true,
       user: data.session.user ?? data.user ?? null,
       error: null,
+      errorAction: null,
     }
   } catch (err) {
+    const formatted = classifyAuthError(err)
     return {
       ok: false,
       signedIn: false,
-      error: formatAuthError(err),
+      error: formatted.message,
+      errorAction: formatted.action ?? null,
     }
   }
 }

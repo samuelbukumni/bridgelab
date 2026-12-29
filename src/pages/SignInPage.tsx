@@ -1,7 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { IconAlert, IconEye, IconEyeOff } from '../components/Icons'
 import { Navbar } from '../components/Navbar'
-import { authConfig, signInWithEmail, useAuthSession } from '../lib/auth'
+import {
+  authConfig,
+  signInWithEmail,
+  useAuthSession,
+  type AuthErrorAction,
+} from '../lib/auth'
 import { resolveUserDisplayName } from '../lib/format'
 import { Link } from '../lib/router'
 import { sanitizeNextPath, useRouter } from '../lib/router-context'
@@ -17,12 +22,17 @@ export function SignInPage() {
   const { searchParams, navigate } = useRouter()
   const nextPath = sanitizeNextPath(searchParams.get('next'), '/app')
   const authRequiredNotice = searchParams.get('reason') === 'auth-required'
+  const signUpHref =
+    nextPath !== '/app'
+      ? `/sign-up?next=${encodeURIComponent(nextPath)}`
+      : '/sign-up'
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<SignInFieldErrors>({})
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [errorAction, setErrorAction] = useState<AuthErrorAction | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   useEffect(() => {
@@ -34,12 +44,13 @@ export function SignInPage() {
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setErrorMessage(null)
+    setErrorAction(null)
 
     const trimmedEmail = email.trim()
     const nextErrors: SignInFieldErrors = {}
 
     if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      nextErrors.email = 'Enter a valid email address.'
+      nextErrors.email = 'That email address does not look complete.'
     }
     if (!password) {
       nextErrors.password = 'Enter your password to continue.'
@@ -58,7 +69,11 @@ export function SignInPage() {
       })
 
       if (!result.ok || !result.signedIn) {
-        setErrorMessage(result.error ?? 'Sign-in failed. Please try again.')
+        setErrorMessage(
+          result.error ??
+            'Something went wrong on our side. Try again; if it keeps happening, note the time.',
+        )
+        setErrorAction(result.errorAction ?? null)
         return
       }
 
@@ -119,7 +134,18 @@ export function SignInPage() {
             <div className="callout callout--error" role="alert">
               <div className="callout__inline">
                 <IconAlert size={17} className="callout__icon" />
-                <span>{errorMessage}</span>
+                <div className="callout__content">
+                  <span>{errorMessage}</span>
+                  {errorAction === 'sign-up' && (
+                    <Link
+                      to={signUpHref}
+                      id="sign-in-error-create-account"
+                      className="callout__action-link"
+                    >
+                      Create account
+                    </Link>
+                  )}
+                </div>
               </div>
             </div>
           )}

@@ -1,7 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { IconAlert, IconCheck, IconEye, IconEyeOff } from '../components/Icons'
 import { Navbar } from '../components/Navbar'
-import { authConfig, signUpWithEmail, useAuthSession } from '../lib/auth'
+import {
+  authConfig,
+  signUpWithEmail,
+  useAuthSession,
+  type AuthErrorAction,
+} from '../lib/auth'
 import { emailPrefix } from '../lib/format'
 import { Link } from '../lib/router'
 import { sanitizeNextPath, useRouter } from '../lib/router-context'
@@ -18,6 +23,10 @@ export function SignUpPage() {
   const { data, isPending } = useAuthSession()
   const { searchParams, navigate } = useRouter()
   const nextPath = sanitizeNextPath(searchParams.get('next'), '/app')
+  const signInHref =
+    nextPath !== '/app'
+      ? `/sign-in?next=${encodeURIComponent(nextPath)}`
+      : '/sign-in'
 
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -27,6 +36,7 @@ export function SignUpPage() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<SignUpFieldErrors>({})
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [errorAction, setErrorAction] = useState<AuthErrorAction | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
@@ -39,6 +49,7 @@ export function SignUpPage() {
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setErrorMessage(null)
+    setErrorAction(null)
     setSuccessMessage(null)
 
     const trimmedName = name.trim()
@@ -49,10 +60,10 @@ export function SignUpPage() {
       nextErrors.name = 'Enter your name so your workshop knows who you are.'
     }
     if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      nextErrors.email = 'Enter a valid email address.'
+      nextErrors.email = 'That email address does not look complete.'
     }
     if (password.length < 8) {
-      nextErrors.password = 'Use at least 8 characters for your password.'
+      nextErrors.password = 'Password must be at least 8 characters long.'
     }
     if (!confirmPassword || password !== confirmPassword) {
       nextErrors.confirmPassword = 'Passwords do not match.'
@@ -73,8 +84,10 @@ export function SignUpPage() {
 
       if (!result.ok) {
         setErrorMessage(
-          result.error ?? 'Account creation failed. Please try again.',
+          result.error ??
+            'Something went wrong on our side. Try again; if it keeps happening, note the time.',
         )
+        setErrorAction(result.errorAction ?? null)
         return
       }
 
@@ -133,7 +146,18 @@ export function SignUpPage() {
             <div className="callout callout--error" role="alert">
               <div className="callout__inline">
                 <IconAlert size={17} className="callout__icon" />
-                <span>{errorMessage}</span>
+                <div className="callout__content">
+                  <span>{errorMessage}</span>
+                  {errorAction === 'sign-in' && (
+                    <Link
+                      to={signInHref}
+                      id="sign-up-error-sign-in"
+                      className="callout__action-link"
+                    >
+                      Sign in
+                    </Link>
+                  )}
+                </div>
               </div>
             </div>
           )}
