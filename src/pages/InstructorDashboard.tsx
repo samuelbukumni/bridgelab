@@ -160,6 +160,15 @@ function formatGrantScope(scope: string): string {
   return scope === 'read_only' ? 'Read-only' : scope
 }
 
+function compareIsoDesc(a: string, b: string): number {
+  const aMs = Date.parse(a)
+  const bMs = Date.parse(b)
+  if (Number.isFinite(aMs) && Number.isFinite(bMs) && aMs !== bMs) {
+    return bMs - aMs
+  }
+  return b.localeCompare(a)
+}
+
 export function InstructorDashboard({
   currentUserId,
   currentUserName,
@@ -402,7 +411,7 @@ export function InstructorDashboard({
         map[row.user_id] = {}
       }
       const existing = map[row.user_id][row.task_id]
-      if (!existing || row.updated_at >= existing.updated_at) {
+      if (!existing || compareIsoDesc(row.updated_at, existing.updated_at) <= 0) {
         map[row.user_id][row.task_id] = row
       }
     }
@@ -1321,15 +1330,16 @@ export function InstructorDashboard({
                             .slice(0, 2)
                     ).toUpperCase()
 
-                    const userTaskRows = tasks
+                    const sortedUserTaskRows = tasks
                       .map((t) => userProgress[t.id])
                       .filter((r): r is TaskProgressRow => Boolean(r))
-                    const stuckWithNote = userTaskRows.find(
+                      .sort((a, b) => compareIsoDesc(a.updated_at, b.updated_at))
+                    const stuckWithNote = sortedUserTaskRows.find(
                       (r) => r.status === 'stuck' && r.note?.trim(),
                     )
-                    const latestWithNote = [...userTaskRows]
-                      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-                      .find((r) => r.note?.trim())
+                    const latestWithNote = sortedUserTaskRows.find((r) =>
+                      r.note?.trim(),
+                    )
                     const featuredNote =
                       stuckWithNote?.note?.trim() ??
                       latestWithNote?.note?.trim() ??
