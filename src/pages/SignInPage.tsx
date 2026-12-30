@@ -1,7 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { IconAlert } from '../components/Icons'
+import { IconAlert, IconEye, IconEyeOff } from '../components/Icons'
 import { Navbar } from '../components/Navbar'
-import { authConfig, signInWithEmail, useAuthSession } from '../lib/auth'
+import {
+  authConfig,
+  signInWithEmail,
+  useAuthSession,
+  type AuthErrorAction,
+} from '../lib/auth'
 import { resolveUserDisplayName } from '../lib/format'
 import { Link } from '../lib/router'
 import { sanitizeNextPath, useRouter } from '../lib/router-context'
@@ -17,11 +22,17 @@ export function SignInPage() {
   const { searchParams, navigate } = useRouter()
   const nextPath = sanitizeNextPath(searchParams.get('next'), '/app')
   const authRequiredNotice = searchParams.get('reason') === 'auth-required'
+  const signUpHref =
+    nextPath !== '/app'
+      ? `/sign-up?next=${encodeURIComponent(nextPath)}`
+      : '/sign-up'
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<SignInFieldErrors>({})
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [errorAction, setErrorAction] = useState<AuthErrorAction | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   useEffect(() => {
@@ -33,12 +44,13 @@ export function SignInPage() {
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setErrorMessage(null)
+    setErrorAction(null)
 
     const trimmedEmail = email.trim()
     const nextErrors: SignInFieldErrors = {}
 
     if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      nextErrors.email = 'Enter a valid email address.'
+      nextErrors.email = 'That email address does not look complete.'
     }
     if (!password) {
       nextErrors.password = 'Enter your password to continue.'
@@ -50,30 +62,31 @@ export function SignInPage() {
     }
 
     setIsSubmitting(true)
-    const result = await signInWithEmail({
-      email: trimmedEmail,
-      password,
-    })
+    try {
+      const result = await signInWithEmail({
+        email: trimmedEmail,
+        password,
+      })
 
-    if (!result.ok) {
-      setIsSubmitting(false)
-      setErrorMessage(result.error ?? 'Sign-in failed. Please try again.')
-      return
-    }
+      if (!result.ok || !result.signedIn) {
+        setErrorMessage(
+          result.error ??
+            'Something went wrong on our side. Try again; if it keeps happening, note the time.',
+        )
+        setErrorAction(result.errorAction ?? null)
+        return
+      }
 
-    if (result.signedIn) {
       const displayName = resolveUserDisplayName(
         result.user ?? { email: trimmedEmail },
       )
       if (displayName) {
         await upsertOwnProfile(displayName, result.user?.id)
       }
-      setIsSubmitting(false)
       navigate(nextPath, { replace: true })
-      return
+    } finally {
+      setIsSubmitting(false)
     }
-
-    setIsSubmitting(false)
   }
 
   return (
@@ -121,7 +134,18 @@ export function SignInPage() {
             <div className="callout callout--error" role="alert">
               <div className="callout__inline">
                 <IconAlert size={17} className="callout__icon" />
-                <span>{errorMessage}</span>
+                <div className="callout__content">
+                  <span>{errorMessage}</span>
+                  {errorAction === 'sign-up' && (
+                    <Link
+                      to={signUpHref}
+                      id="sign-in-error-create-account"
+                      className="callout__action-link"
+                    >
+                      Create account
+                    </Link>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -168,31 +192,47 @@ export function SignInPage() {
 
             <div className="field">
               <label htmlFor="sign-in-password">Password</label>
-              <input
-                id="sign-in-password"
-                name="password"
-                type="password"
-                className={
-                  fieldErrors.password ? 'input input--error' : 'input'
-                }
-                autoComplete="current-password"
-                placeholder="Enter your password"
-                value={password}
-                onChange={(event) => {
-                  setPassword(event.target.value)
-                  if (fieldErrors.password) {
-                    setFieldErrors((prev) => ({ ...prev, password: undefined }))
+              <div className="password-input-wrap">
+                <input
+                  id="sign-in-password"
+                  name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  className={
+                    fieldErrors.password
+                      ? 'input input--with-toggle input--error'
+                      : 'input input--with-toggle'
                   }
-                }}
-                aria-invalid={Boolean(fieldErrors.password)}
-                aria-describedby={
-                  fieldErrors.password
-                    ? 'sign-in-password-error'
-                    : 'sign-in-password-help'
-                }
-                required
-                disabled={isSubmitting}
-              />
+                  autoComplete="current-password"
+                  placeholder="Enter your password"
+                  value={password}
+                  onChange={(event) => {
+                    setPassword(event.target.value)
+                    if (fieldErrors.password) {
+                      setFieldErrors((prev) => ({ ...prev, password: undefined }))
+                    }
+                  }}
+                  aria-invalid={Boolean(fieldErrors.password)}
+                  aria-describedby={
+                    fieldErrors.password
+                      ? 'sign-in-password-error'
+                      : 'sign-in-password-help'
+                  }
+                  required
+                  disabled={isSubmitting}
+                />
+                <button
+                  type="button"
+                  id="sign-in-password-toggle"
+                  className="password-toggle-btn"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  aria-controls="sign-in-password"
+                  disabled={isSubmitting}
+                >
+                  {showPassword ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                </button>
+              </div>
               {fieldErrors.password ? (
                 <p
                   id="sign-in-password-error"

@@ -16,6 +16,8 @@
 import {
   isAuthError,
   isAuthRetryableFetchError,
+  isAuthSessionMissingError,
+  isAuthWeakPasswordError,
   type AuthError,
   type Session,
   type User,
@@ -38,6 +40,13 @@ export interface AuthConfigStatus {
   configWarning: string | null
 }
 
+export type AuthErrorAction = 'sign-up' | 'sign-in'
+
+export interface FormattedAuthError {
+  message: string
+  action?: AuthErrorAction
+}
+
 export interface AuthActionResult {
   ok: boolean
   signedIn: boolean
@@ -45,7 +54,10 @@ export interface AuthActionResult {
   requiresVerification?: boolean
   requiresTwoFactor?: boolean
   error: string | null
+  errorAction?: AuthErrorAction | null
 }
+
+const AUTH_REQUEST_TIMEOUT_MS = 20_000
 
 function resolveEnvValue(primary: string | undefined, fallback: string): string {
   const value = (primary ?? fallback ?? '').trim()
@@ -64,6 +76,62 @@ function normalizeAuthBaseUrl(rawUrl: string): string | null {
     return `${parsed.origin}${pathname}/auth`
   } catch {
     return null
+  }
+}
+
+/**
+ * Wraps `globalThis.fetch` with a per-request timeout so hung network calls
+ * reject with a `TimeoutError` (which `@aws-amplifygen3/auth-js` turns into an
+ * `AuthRetryableFetchError` carrying the timeout cause) rather than spinning
+ * indefinitely.
+ */
+async function authFetchWithTimeout(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  if (typeof AbortController === 'undefined') {
+    return globalThis.fetch(input, init)
+  }
+
+  const controller = new AbortController()
+  const upstreamSignal = init?.signal
+  let timedOut = false
+
+  if (upstreamSignal?.aborted) {
+    controller.abort(upstreamSignal.reason)
+  }
+
+  const onUpstreamAbort = () => {
+    controller.abort(upstreamSignal?.reason)
+  }
+  upstreamSignal?.addEventListener('abort', onUpstreamAbort, { once: true })
+
+  const timer = globalThis.setTimeout(() => {
+    timedOut = true
+    const timeoutErr = new Error(
+      `Authentication request timed out after ${AUTH_REQUEST_TIMEOUT_MS / 1000}s`,
+    )
+    timeoutErr.name = 'TimeoutError'
+    controller.abort(timeoutErr)
+  }, AUTH_REQUEST_TIMEOUT_MS)
+
+  try {
+    return await globalThis.fetch(input, {
+      ...init,
+      signal: controller.signal,
+    })
+  } catch (err) {
+    if (timedOut) {
+      const timeoutErr = new Error(
+        `Authentication request timed out after ${AUTH_REQUEST_TIMEOUT_MS / 1000}s`,
+      )
+      timeoutErr.name = 'TimeoutError'
+      throw timeoutErr
+    }
+    throw err
+  } finally {
+    globalThis.clearTimeout(timer)
+    upstreamSignal?.removeEventListener('abort', onUpstreamAbort)
   }
 }
 
@@ -100,6 +168,7 @@ const authClient: ReactAuthClient | null = authBaseUrl
   ? createAuthClient({
       baseURL: authBaseUrl,
       headers: publishableKey ? { apikey: publishableKey } : undefined,
+      fetch: authFetchWithTimeout,
     })
   : null
 
@@ -138,39 +207,289 @@ export function useAuthSession(): UseSessionResult {
 
 let signOutInFlight = false
 
-export function formatAuthError(error: unknown): string {
-  if (!error) return 'An unexpected authentication error occurred. Please try again.'
+function extractErrorCauseName(error: unknown): string {
+  if (typeof error !== 'object' || error === null) return ''
+  const cause = 'cause' in error ? (error as { cause?: unknown }).cause : undefined
+  if (typeof cause === 'object' && cause !== null && 'name' in cause) {
+    const name = (cause as { name?: unknown }).name
+    if (typeof name === 'string') return name
+  }
+  return ''
+}
 
-  console.error('[BridgeLab Auth]', error)
+function isTimeoutError(error: unknown): boolean {
+  if (!error) return false
+  const causeName = extractErrorCauseName(error)
+  if (causeName === 'TimeoutError' || causeName === 'AbortError') {
+    return true
+  }
+  if (error instanceof Error) {
+    if (error.name === 'TimeoutError' || error.name === 'AbortError') {
+      return true
+    }
+    if (/timed?\s*out|timeout|aborted/i.test(error.message)) {
+      return true
+    }
+  }
+  return false
+}
+
+function logSafeAuthError(error: unknown): void {
+  if (isAuthError(error)) {
+    const code = error.code ?? 'NONE'
+    const status = error.status ?? null
+    const requestId = error.requestId ?? null
+    console.error(`[BridgeLab Auth] code=${code} status=${status ?? 'none'}`, {
+      name: error.name,
+      code,
+      status,
+      requestId,
+    })
+    return
+  }
+
+  if (error instanceof Error) {
+    console.error(`[BridgeLab Auth] code=CLIENT_ERROR name=${error.name}`, {
+      name: error.name,
+      code: 'CLIENT_ERROR',
+      status: null,
+      requestId: null,
+    })
+    return
+  }
+
+  console.error('[BridgeLab Auth] code=UNKNOWN_ERROR', {
+    name: typeof error,
+    code: 'UNKNOWN_ERROR',
+    status: null,
+    requestId: null,
+  })
+}
+
+function syncSignedInStore(session: Session): void {
+  if (!authClient) return
+  const current = authClient.$store.get()
+  if (current.data?.session.access_token !== session.access_token) {
+    authClient.$store.set({
+      data: {
+        session,
+        user: session.user,
+      },
+      isPending: false,
+      isRefetching: false,
+      error: null,
+      likelySignedIn: true,
+    })
+  }
+}
+
+const MSG_ACCOUNT_NOT_FOUND =
+  'No account found with this email. Create an account first, or check the email spelling.'
+const MSG_WRONG_PASSWORD =
+  'Wrong password for this email. Try again or reset your password.'
+const MSG_WRONG_PASSWORD_OR_NO_ACCOUNT =
+  'Wrong password for this email, or no account exists with this email yet. Try again, or create an account first.'
+const MSG_INVALID_EMAIL = 'That email address does not look complete.'
+const MSG_NETWORK_UNREACHABLE =
+  'We could not reach BridgeLab servers. Check your connection and try again in a moment.'
+const MSG_RATE_LIMITED = 'Too many attempts. Wait a minute and try again.'
+const MSG_EMAIL_NOT_VERIFIED =
+  'Please verify your email address before signing in. Check your inbox for the verification link.'
+const MSG_EMAIL_ALREADY_EXISTS =
+  'An account with this email already exists. Sign in instead.'
+const MSG_WEAK_PASSWORD = 'Password must be at least 8 characters long.'
+const MSG_SERVER_OR_UNKNOWN =
+  'Something went wrong on our side. Try again; if it keeps happening, note the time.'
+
+export function classifyAuthError(error: unknown): FormattedAuthError {
+  if (!error) {
+    return { message: MSG_SERVER_OR_UNKNOWN }
+  }
+
+  logSafeAuthError(error)
 
   if (isAuthRetryableFetchError(error)) {
-    return 'Unable to reach BridgeLab right now. Check your connection and try again.'
+    if (typeof error.status === 'number' && error.status >= 500) {
+      return { message: MSG_SERVER_OR_UNKNOWN }
+    }
+    return { message: MSG_NETWORK_UNREACHABLE }
   }
 
   if (isAuthError(error)) {
-    switch (error.code) {
-      case 'invalid_credentials':
-      case 'user_not_found':
-        return 'Invalid email address or password. Please check your credentials and try again.'
-      case 'email_exists':
-      case 'user_already_exists':
-        return 'An account with this email address already exists. Try signing in instead.'
-      case 'weak_password':
-        return 'Please choose a stronger password (at least 8 characters) and try again.'
-      case 'email_not_confirmed':
-        return 'Please verify your email address before signing in.'
-      case 'over_request_rate_limit':
-        return 'Too many attempts. Please wait a moment and try again.'
-      case 'signup_disabled':
-        return 'New account registration is currently disabled on this backend.'
-      case 'email_address_invalid':
-        return 'Please enter a valid email address.'
-      default:
-        return 'Authentication could not be completed. Please try again.'
+    const normalizedCode = (error.code ?? '').trim().toLowerCase()
+    const status = typeof error.status === 'number' ? error.status : undefined
+
+    if (
+      normalizedCode === 'request_timeout' ||
+      normalizedCode === 'hook_timeout' ||
+      normalizedCode === 'hook_timeout_after_retry' ||
+      status === 408 ||
+      status === 504
+    ) {
+      return { message: MSG_NETWORK_UNREACHABLE }
     }
+
+    if (
+      normalizedCode === 'user_not_found' ||
+      normalizedCode === 'account_not_found' ||
+      normalizedCode === 'credential_account_not_found'
+    ) {
+      return {
+        message: MSG_ACCOUNT_NOT_FOUND,
+        action: 'sign-up',
+      }
+    }
+
+    if (
+      normalizedCode === 'invalid_password' ||
+      error.name === 'AuthInvalidCredentialsError'
+    ) {
+      return { message: MSG_WRONG_PASSWORD }
+    }
+
+    if (
+      normalizedCode === 'invalid_email_or_password' ||
+      normalizedCode === 'invalid_credentials'
+    ) {
+      return {
+        message: MSG_WRONG_PASSWORD_OR_NO_ACCOUNT,
+        action: 'sign-up',
+      }
+    }
+
+    if (
+      normalizedCode === 'email_exists' ||
+      normalizedCode === 'user_already_exists' ||
+      normalizedCode === 'user_already_exists_use_another_email'
+    ) {
+      return {
+        message: MSG_EMAIL_ALREADY_EXISTS,
+        action: 'sign-in',
+      }
+    }
+
+    if (
+      isAuthWeakPasswordError(error) ||
+      normalizedCode === 'weak_password' ||
+      normalizedCode === 'password_too_short'
+    ) {
+      return { message: MSG_WEAK_PASSWORD }
+    }
+
+    if (normalizedCode === 'password_too_long') {
+      return { message: 'Password must be 128 characters or fewer.' }
+    }
+
+    if (
+      normalizedCode === 'email_not_confirmed' ||
+      normalizedCode === 'email_not_verified'
+    ) {
+      return { message: MSG_EMAIL_NOT_VERIFIED }
+    }
+
+    if (
+      normalizedCode === 'over_request_rate_limit' ||
+      normalizedCode === 'too_many_requests' ||
+      status === 429
+    ) {
+      return { message: MSG_RATE_LIMITED }
+    }
+
+    if (
+      normalizedCode === 'signup_disabled' ||
+      normalizedCode === 'email_and_password_not_enabled' ||
+      normalizedCode === 'email_provider_disabled'
+    ) {
+      return {
+        message:
+          'Email and password sign-in is currently turned off on this server.',
+      }
+    }
+
+    if (
+      normalizedCode === 'email_address_invalid' ||
+      normalizedCode === 'invalid_email'
+    ) {
+      return { message: MSG_INVALID_EMAIL }
+    }
+
+    if (
+      normalizedCode === 'validation_failed' ||
+      normalizedCode === 'validation_error' ||
+      normalizedCode === 'bad_json'
+    ) {
+      if (/\bemail\b/i.test(error.message)) {
+        return { message: MSG_INVALID_EMAIL }
+      }
+      if (/\bpassword\b/i.test(error.message)) {
+        return { message: MSG_WEAK_PASSWORD }
+      }
+      return {
+        message:
+          'Some details look incomplete or invalid. Check your email and password, then try again.',
+      }
+    }
+
+    if (
+      normalizedCode === 'user_banned' ||
+      normalizedCode === 'banned_user'
+    ) {
+      return {
+        message:
+          'This account is currently disabled. Contact your administrator for help.',
+      }
+    }
+
+    if (normalizedCode === 'request_blocked') {
+      return {
+        message:
+          'Your request was blocked by the security filter. Check what you entered and try again.',
+      }
+    }
+
+    if (
+      normalizedCode === 'token_mode_unsupported' ||
+      isAuthSessionMissingError(error)
+    ) {
+      return {
+        message:
+          'Your browser could not keep the sign-in session. Make sure site storage is allowed, refresh, and try again.',
+      }
+    }
+
+    if (
+      normalizedCode === 'database_unavailable' ||
+      normalizedCode === 'database_connection_limit' ||
+      normalizedCode === 'internal_server_error' ||
+      normalizedCode === 'unexpected_failure' ||
+      (status !== undefined && status >= 500)
+    ) {
+      return { message: MSG_SERVER_OR_UNKNOWN }
+    }
+
+    if (status === 401) {
+      return {
+        message: MSG_WRONG_PASSWORD_OR_NO_ACCOUNT,
+        action: 'sign-up',
+      }
+    }
+
+    return { message: MSG_SERVER_OR_UNKNOWN }
   }
 
-  return 'An unexpected authentication error occurred. Please try again.'
+  if (
+    isTimeoutError(error) ||
+    (error instanceof TypeError &&
+      /fetch|network|load failed/i.test(error.message))
+  ) {
+    return { message: MSG_NETWORK_UNREACHABLE }
+  }
+
+  return { message: MSG_SERVER_OR_UNKNOWN }
+}
+
+export function formatAuthError(error: unknown): string {
+  return classifyAuthError(error).message
 }
 
 export async function signUpWithEmail(params: {
@@ -184,41 +503,59 @@ export async function signUpWithEmail(params: {
       signedIn: false,
       error:
         'Authentication backend is not connected in this environment yet. Configure VITE_AMPLIFY_BACKEND_URL (or run aws amplifygen3 local run) to enable live sign-up.',
+      errorAction: null,
     }
   }
 
   const trimmedName = params.name.trim()
   const trimmedEmail = params.email.trim()
 
-  const { data, error } = await authClient.signUp.email({
-    name: trimmedName || undefined,
-    email: trimmedEmail,
-    password: params.password,
-  })
+  try {
+    const { data, error } = await authClient.signUp.email({
+      name: trimmedName || undefined,
+      email: trimmedEmail,
+      password: params.password,
+    })
 
-  if (error) {
+    if (error) {
+      const formatted = classifyAuthError(error)
+      return {
+        ok: false,
+        signedIn: false,
+        error: formatted.message,
+        errorAction: formatted.action ?? null,
+      }
+    }
+
+    if (data.session) {
+      // Guarantee the reactive store reflects the signed-in session immediately
+      // even if an in-flight mount-time `refetch()` bumped the internal epoch.
+      syncSignedInStore(data.session)
+      return {
+        ok: true,
+        signedIn: true,
+        user: data.user ?? data.session.user ?? null,
+        error: null,
+        errorAction: null,
+      }
+    }
+
+    return {
+      ok: true,
+      signedIn: false,
+      user: data.user ?? null,
+      requiresVerification: true,
+      error: null,
+      errorAction: null,
+    }
+  } catch (err) {
+    const formatted = classifyAuthError(err)
     return {
       ok: false,
       signedIn: false,
-      error: formatAuthError(error),
+      error: formatted.message,
+      errorAction: formatted.action ?? null,
     }
-  }
-
-  if (data.session) {
-    return {
-      ok: true,
-      signedIn: true,
-      user: data.user ?? data.session.user ?? null,
-      error: null,
-    }
-  }
-
-  return {
-    ok: true,
-    signedIn: false,
-    user: data.user ?? null,
-    requiresVerification: true,
-    error: null,
   }
 }
 
@@ -232,37 +569,67 @@ export async function signInWithEmail(params: {
       signedIn: false,
       error:
         'Authentication backend is not connected in this environment yet. Configure VITE_AMPLIFY_BACKEND_URL (or run aws amplifygen3 local run) to enable live sign-in.',
+      errorAction: null,
     }
   }
 
-  const { data, error } = await authClient.signIn.email({
-    email: params.email.trim(),
-    password: params.password,
-  })
+  try {
+    const { data, error } = await authClient.signIn.email({
+      email: params.email.trim(),
+      password: params.password,
+    })
 
-  if (error) {
+    if (error) {
+      const formatted = classifyAuthError(error)
+      return {
+        ok: false,
+        signedIn: false,
+        error: formatted.message,
+        errorAction: formatted.action ?? null,
+      }
+    }
+
+    if ('twoFactorRedirect' in data && data.twoFactorRedirect) {
+      return {
+        ok: false,
+        signedIn: false,
+        requiresTwoFactor: true,
+        error:
+          'Two-factor authentication is enabled for this account, which is not yet wired into the BridgeLab MVP sign-in screen.',
+        errorAction: null,
+      }
+    }
+
+    if (!data.session) {
+      return {
+        ok: false,
+        signedIn: false,
+        user: data.user ?? null,
+        error:
+          'Your browser could not keep the sign-in session. Make sure site storage is allowed, refresh, and try again.',
+        errorAction: null,
+      }
+    }
+
+    // Guarantee the reactive store reflects the signed-in session immediately
+    // even if an in-flight mount-time `refetch()` bumped the internal epoch.
+    syncSignedInStore(data.session)
+
+    return {
+      ok: true,
+      signedIn: true,
+      user: data.session.user ?? data.user ?? null,
+      error: null,
+      errorAction: null,
+    }
+  } catch (err) {
+    const formatted = classifyAuthError(err)
     return {
       ok: false,
       signedIn: false,
-      error: formatAuthError(error),
+      error: formatted.message,
+      errorAction: formatted.action ?? null,
     }
-  }
-
-  if ('twoFactorRedirect' in data && data.twoFactorRedirect) {
-    return {
-      ok: false,
-      signedIn: false,
-      requiresTwoFactor: true,
-      error:
-        'Two-factor authentication is enabled for this account, which is not yet wired into the BridgeLab MVP sign-in screen.',
-    }
-  }
-
-  return {
-    ok: true,
-    signedIn: Boolean(data.session),
-    user: data.session?.user ?? data.user ?? null,
-    error: data.session ? null : 'Sign-in completed without an active session. Please try again.',
   }
 }
 
@@ -291,6 +658,8 @@ export async function signOutUser(): Promise<{ error: string | null }> {
       return { error: formatAuthError(error) }
     }
     return { error: null }
+  } catch (err) {
+    return { error: formatAuthError(err) }
   } finally {
     signOutInFlight = false
   }

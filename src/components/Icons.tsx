@@ -438,6 +438,39 @@ export function IconEye({ size = 16, ...props }: IconProps) {
   )
 }
 
+export function IconEyeOff({ size = 16, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      {...props}
+    >
+      <path
+        d="M3.25 3.25L16.75 16.75"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+      <path
+        d="M8.3 5.5C8.85 5.34 9.42 5.25 10 5.25C13.15 5.25 15.8 6.8 17.5 10C16.86 11.2 16.03 12.2 15.05 12.97M12.25 14.42C11.53 14.64 10.78 14.75 10 14.75C6.85 14.75 4.2 13.2 2.5 10C3.3 8.5 4.39 7.3 5.7 6.48"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M8.4 8.42A2.25 2.25 0 0 0 11.58 11.6"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
 export function IconUsers({ size = 18, ...props }: IconProps) {
   return (
     <svg

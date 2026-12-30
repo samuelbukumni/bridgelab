@@ -1,7 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { IconAlert, IconCheck } from '../components/Icons'
+import { IconAlert, IconCheck, IconEye, IconEyeOff } from '../components/Icons'
 import { Navbar } from '../components/Navbar'
-import { authConfig, signUpWithEmail, useAuthSession } from '../lib/auth'
+import {
+  authConfig,
+  signUpWithEmail,
+  useAuthSession,
+  type AuthErrorAction,
+} from '../lib/auth'
 import { emailPrefix } from '../lib/format'
 import { Link } from '../lib/router'
 import { sanitizeNextPath, useRouter } from '../lib/router-context'
@@ -18,13 +23,20 @@ export function SignUpPage() {
   const { data, isPending } = useAuthSession()
   const { searchParams, navigate } = useRouter()
   const nextPath = sanitizeNextPath(searchParams.get('next'), '/app')
+  const signInHref =
+    nextPath !== '/app'
+      ? `/sign-in?next=${encodeURIComponent(nextPath)}`
+      : '/sign-in'
 
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<SignUpFieldErrors>({})
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [errorAction, setErrorAction] = useState<AuthErrorAction | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
@@ -37,6 +49,7 @@ export function SignUpPage() {
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setErrorMessage(null)
+    setErrorAction(null)
     setSuccessMessage(null)
 
     const trimmedName = name.trim()
@@ -47,10 +60,10 @@ export function SignUpPage() {
       nextErrors.name = 'Enter your name so your workshop knows who you are.'
     }
     if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      nextErrors.email = 'Enter a valid email address.'
+      nextErrors.email = 'That email address does not look complete.'
     }
     if (password.length < 8) {
-      nextErrors.password = 'Use at least 8 characters for your password.'
+      nextErrors.password = 'Password must be at least 8 characters long.'
     }
     if (!confirmPassword || password !== confirmPassword) {
       nextErrors.confirmPassword = 'Passwords do not match.'
@@ -62,36 +75,39 @@ export function SignUpPage() {
     }
 
     setIsSubmitting(true)
-    const result = await signUpWithEmail({
-      name: trimmedName,
-      email: trimmedEmail,
-      password,
-    })
+    try {
+      const result = await signUpWithEmail({
+        name: trimmedName,
+        email: trimmedEmail,
+        password,
+      })
 
-    if (!result.ok) {
-      setIsSubmitting(false)
-      setErrorMessage(
-        result.error ?? 'Account creation failed. Please try again.',
-      )
-      return
-    }
-
-    if (result.signedIn) {
-      const profileName =
-        result.user?.name?.trim() || trimmedName || emailPrefix(trimmedEmail)
-      if (profileName) {
-        await upsertOwnProfile(profileName, result.user?.id)
+      if (!result.ok) {
+        setErrorMessage(
+          result.error ??
+            'Something went wrong on our side. Try again; if it keeps happening, note the time.',
+        )
+        setErrorAction(result.errorAction ?? null)
+        return
       }
-      setIsSubmitting(false)
-      navigate(nextPath, { replace: true })
-      return
-    }
 
-    setIsSubmitting(false)
-    if (result.requiresVerification) {
-      setSuccessMessage(
-        'Your account is ready. Check your inbox for a verification link, then sign in.',
-      )
+      if (result.signedIn) {
+        const profileName =
+          result.user?.name?.trim() || trimmedName || emailPrefix(trimmedEmail)
+        if (profileName) {
+          await upsertOwnProfile(profileName, result.user?.id)
+        }
+        navigate(nextPath, { replace: true })
+        return
+      }
+
+      if (result.requiresVerification) {
+        setSuccessMessage(
+          'Your account is ready. Check your inbox for a verification link, then sign in.',
+        )
+      }
+    } finally {
+      setIsSubmitting(false)
     }
   }
 
@@ -130,7 +146,18 @@ export function SignUpPage() {
             <div className="callout callout--error" role="alert">
               <div className="callout__inline">
                 <IconAlert size={17} className="callout__icon" />
-                <span>{errorMessage}</span>
+                <div className="callout__content">
+                  <span>{errorMessage}</span>
+                  {errorAction === 'sign-in' && (
+                    <Link
+                      to={signInHref}
+                      id="sign-up-error-sign-in"
+                      className="callout__action-link"
+                    >
+                      Sign in
+                    </Link>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -224,32 +251,48 @@ export function SignUpPage() {
 
             <div className="field">
               <label htmlFor="sign-up-password">Password</label>
-              <input
-                id="sign-up-password"
-                name="password"
-                type="password"
-                className={
-                  fieldErrors.password ? 'input input--error' : 'input'
-                }
-                autoComplete="new-password"
-                placeholder="Create a password"
-                value={password}
-                onChange={(event) => {
-                  setPassword(event.target.value)
-                  if (fieldErrors.password) {
-                    setFieldErrors((prev) => ({ ...prev, password: undefined }))
+              <div className="password-input-wrap">
+                <input
+                  id="sign-up-password"
+                  name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  className={
+                    fieldErrors.password
+                      ? 'input input--with-toggle input--error'
+                      : 'input input--with-toggle'
                   }
-                }}
-                aria-invalid={Boolean(fieldErrors.password)}
-                aria-describedby={
-                  fieldErrors.password
-                    ? 'sign-up-password-error'
-                    : 'sign-up-password-help'
-                }
-                required
-                minLength={8}
-                disabled={isSubmitting}
-              />
+                  autoComplete="new-password"
+                  placeholder="Create a password"
+                  value={password}
+                  onChange={(event) => {
+                    setPassword(event.target.value)
+                    if (fieldErrors.password) {
+                      setFieldErrors((prev) => ({ ...prev, password: undefined }))
+                    }
+                  }}
+                  aria-invalid={Boolean(fieldErrors.password)}
+                  aria-describedby={
+                    fieldErrors.password
+                      ? 'sign-up-password-error'
+                      : 'sign-up-password-help'
+                  }
+                  required
+                  minLength={8}
+                  disabled={isSubmitting}
+                />
+                <button
+                  type="button"
+                  id="sign-up-password-toggle"
+                  className="password-toggle-btn"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  aria-controls="sign-up-password"
+                  disabled={isSubmitting}
+                >
+                  {showPassword ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                </button>
+              </div>
               {fieldErrors.password ? (
                 <p
                   id="sign-up-password-error"
@@ -267,35 +310,59 @@ export function SignUpPage() {
 
             <div className="field">
               <label htmlFor="sign-up-confirm-password">Confirm password</label>
-              <input
-                id="sign-up-confirm-password"
-                name="confirmPassword"
-                type="password"
-                className={
-                  fieldErrors.confirmPassword ? 'input input--error' : 'input'
-                }
-                autoComplete="new-password"
-                placeholder="Re-enter your password"
-                value={confirmPassword}
-                onChange={(event) => {
-                  setConfirmPassword(event.target.value)
-                  if (fieldErrors.confirmPassword) {
-                    setFieldErrors((prev) => ({
-                      ...prev,
-                      confirmPassword: undefined,
-                    }))
+              <div className="password-input-wrap">
+                <input
+                  id="sign-up-confirm-password"
+                  name="confirmPassword"
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  className={
+                    fieldErrors.confirmPassword
+                      ? 'input input--with-toggle input--error'
+                      : 'input input--with-toggle'
                   }
-                }}
-                aria-invalid={Boolean(fieldErrors.confirmPassword)}
-                aria-describedby={
-                  fieldErrors.confirmPassword
-                    ? 'sign-up-confirm-error'
-                    : undefined
-                }
-                required
-                minLength={8}
-                disabled={isSubmitting}
-              />
+                  autoComplete="new-password"
+                  placeholder="Re-enter your password"
+                  value={confirmPassword}
+                  onChange={(event) => {
+                    setConfirmPassword(event.target.value)
+                    if (fieldErrors.confirmPassword) {
+                      setFieldErrors((prev) => ({
+                        ...prev,
+                        confirmPassword: undefined,
+                      }))
+                    }
+                  }}
+                  aria-invalid={Boolean(fieldErrors.confirmPassword)}
+                  aria-describedby={
+                    fieldErrors.confirmPassword
+                      ? 'sign-up-confirm-error'
+                      : undefined
+                  }
+                  required
+                  minLength={8}
+                  disabled={isSubmitting}
+                />
+                <button
+                  type="button"
+                  id="sign-up-confirm-password-toggle"
+                  className="password-toggle-btn"
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  aria-label={
+                    showConfirmPassword
+                      ? 'Hide confirm password'
+                      : 'Show confirm password'
+                  }
+                  aria-pressed={showConfirmPassword}
+                  aria-controls="sign-up-confirm-password"
+                  disabled={isSubmitting}
+                >
+                  {showConfirmPassword ? (
+                    <IconEyeOff size={18} />
+                  ) : (
+                    <IconEye size={18} />
+                  )}
+                </button>
+              </div>
               {fieldErrors.confirmPassword && (
                 <p
                   id="sign-up-confirm-error"
