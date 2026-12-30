@@ -11,6 +11,7 @@ export function Navbar() {
   const [isSigningOut, setIsSigningOut] = useState(false)
 
   const isAuthPage = pathname === '/sign-in' || pathname === '/sign-up'
+  const isLanding = pathname === '/'
 
   const handleSignOut = async () => {
     setIsSigningOut(true)
@@ -21,34 +22,42 @@ export function Navbar() {
 
   const userName = data ? resolveUserDisplayName(data.user) : ''
   const userEmail = data?.user.email?.trim() ?? ''
-  const showSeparateEmail = Boolean(
-    userEmail && userName.toLowerCase() !== userEmail.toLowerCase(),
-  )
 
   return (
     <header className="site-header">
       <div className="site-header__inner">
         <Link to="/" className="brand" id="nav-brand-link">
-          <BrandLogoMark size={30} />
+          <BrandLogoMark size={28} />
           <span>BridgeLab</span>
         </Link>
 
-        <nav className="site-nav" aria-label="Primary">
+        {isLanding && (
+          <nav className="site-nav-links" aria-label="Page sections">
+            <a href="#how-it-works" className="nav-link">
+              How it works
+            </a>
+            <a href="#consent" className="nav-link">
+              Permissions
+            </a>
+            <a href="#roles" className="nav-link">
+              For teams
+            </a>
+          </nav>
+        )}
+
+        <nav className="site-nav" aria-label="Account">
           {data ? (
             <>
               <div
-                className="user-chip"
+                className="user-chip user-chip--hide-sm"
                 title={userEmail ? `${userName} (${userEmail})` : userName}
               >
                 <span className="user-chip__text">{userName}</span>
-                {showSeparateEmail && (
-                  <span className="user-chip__sub">{userEmail}</span>
-                )}
               </div>
               <button
                 type="button"
                 id="nav-sign-out"
-                className="btn-text"
+                className="nav-link nav-link--btn"
                 onClick={handleSignOut}
                 disabled={isSigningOut}
               >
@@ -57,7 +66,7 @@ export function Navbar() {
               <Link
                 to="/app"
                 id="nav-open-app"
-                className="btn btn--primary btn--sm"
+                className="btn btn--subtle btn--sm"
               >
                 Open app
               </Link>
@@ -73,18 +82,9 @@ export function Navbar() {
               </Link>
             )
           ) : (
-            <>
-              <Link to="/sign-in" id="nav-sign-in" className="nav-link">
-                Sign in
-              </Link>
-              <Link
-                to="/sign-up"
-                id="nav-sign-up"
-                className="btn btn--primary btn--sm"
-              >
-                Get started
-              </Link>
-            </>
+            <Link to="/sign-in" id="nav-sign-in" className="nav-link">
+              Sign in
+            </Link>
           )}
         </nav>
       </div>
