@@ -3317,6 +3317,464 @@
 }
 
 /* ==========================================================================
+   Google Meet External Link Strip (Honest external link, opens in new tab)
+   ========================================================================== */
+.meet-strip {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+}
+
+.meet-strip--host {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+}
+
+.meet-strip__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+}
+
+.meet-strip__left {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.meet-strip__icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.meet-strip__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.meet-strip__title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.meet-strip__title {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink-primary);
+}
+
+.meet-strip__desc {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.meet-strip__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.meet-strip__editor {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.meet-strip__helper-link {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.meet-strip__helper-link:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+/* ==========================================================================
+   Practice Terminal (Simulated Linux Shell — clearly labeled practice only)
+   ========================================================================== */
+.practice-terminal__title-group {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.practice-terminal__title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.practice-autocheck-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.8125rem;
+  color: var(--ink-secondary);
+  flex-wrap: wrap;
+}
+
+.practice-autocheck-strip__label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.practice-autocheck-strip__tag {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.practice-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.practice-chip {
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface-2);
+  color: var(--ink-secondary);
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+
+.practice-chip:hover {
+  border-color: var(--accent-border);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.practice-terminal__screen {
+  background: var(--bg-inset);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  padding: 14px 16px;
+  min-height: 220px;
+  max-height: 360px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  cursor: text;
+}
+
+.practice-terminal__screen--readonly {
+  min-height: 120px;
+  max-height: 280px;
+  cursor: default;
+}
+
+.practice-terminal__banner {
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+.practice-terminal__entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.practice-terminal__cmd-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  min-width: 0;
+}
+
+.practice-terminal__prompt {
+  color: var(--accent);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.practice-terminal__cmd {
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+  flex: 1;
+  min-width: 0;
+}
+
+.practice-terminal__time {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.practice-terminal__output {
+  margin: 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--border-subtle);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.practice-terminal__output--error {
+  border-left-color: var(--status-danger-border);
+  color: var(--status-danger-ink);
+}
+
+.practice-terminal__autocheck {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.practice-terminal__form {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.practice-terminal__input-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-inset);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.practice-terminal__input-wrap:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.practice-terminal__input-prompt {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.practice-terminal__input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: 0.875rem;
+  line-height: 1.4;
+  padding: 10px 0;
+}
+
+.practice-terminal__input:focus {
+  outline: none;
+}
+
+.practice-terminal__input::placeholder {
+  color: rgba(155, 161, 166, 0.55);
+}
+
+.practice-terminal__foot {
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+
+.practice-log-empty {
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-default);
+  background: var(--bg-inset);
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+
+/* ==========================================================================
+   Help Queue Order & Instructor Assistance Notes
+   ========================================================================== */
+.queue-pos-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.queue-pos-pill--btn {
+  border: 0;
+  min-height: 32px;
+  padding: 4px 12px;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.queue-pos-pill--btn:hover {
+  background: var(--accent-hover);
+}
+
+.queue-order-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.queue-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.8125rem;
+}
+
+.queue-slot--mine {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.queue-slot__num {
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.queue-slot__label {
+  color: var(--ink-primary);
+  font-weight: 500;
+}
+
+.subpanel-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.subpanel-title-with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+}
+
+.assistance-note-box {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.help-sent-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  border: 1px solid var(--accent-border);
+}
+
+.help-sent-notes__label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.help-sent-note-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.help-sent-note-item__body {
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--ink-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.help-note-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-default);
+}
+
+/* ==========================================================================
    Tablet & Mobile Breakpoints (First-Class 375px Experience)
    ========================================================================== */
 @media (max-width: 1024px) {
@@ -3947,6 +4405,75 @@
 
   .btn-text {
     min-height: 44px;
+  }
+
+  .meet-strip,
+  .meet-strip__top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .meet-strip {
+    padding: 16px;
+  }
+
+  .meet-strip__actions {
+    width: 100%;
+  }
+
+  .meet-strip__actions .btn {
+    width: 100%;
+  }
+
+  .practice-terminal-panel .panel__header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .practice-terminal__form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .practice-terminal__form .btn {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .practice-chip {
+    min-height: 38px;
+    padding: 6px 10px;
+  }
+
+  .practice-terminal__screen {
+    padding: 12px;
+  }
+
+  .practice-terminal__cmd-row {
+    row-gap: 2px;
+    column-gap: 8px;
+  }
+
+  .practice-terminal__cmd {
+    flex: 1 1 100%;
+    order: 3;
+    padding-left: 12px;
+    overflow-wrap: break-word;
+  }
+
+  .practice-terminal__time {
+    order: 2;
+  }
+
+  .help-sent-note-item {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .queue-slot {
+    width: 100%;
+    justify-content: space-between;
   }
 
   .auth-card,

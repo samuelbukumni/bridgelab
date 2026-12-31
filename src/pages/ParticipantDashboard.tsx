@@ -10,11 +10,16 @@ import {
   IconRefresh,
   IconSessions,
   IconShield,
+  IconTerminal,
 } from '../components/Icons'
+import { SessionMeetCard } from '../components/SessionMeetCard'
 import { StatusBadge, type BadgeTone } from '../components/StatusBadge'
 import type {
+  AssistanceNoteRow,
+  HelpQueuePositionRow,
   HelpRequestRow,
   PermissionGrantRow,
+  PracticeTerminalLogRow,
   ProfileRow,
   PublicSession,
   TaskProgressRow,
@@ -29,9 +34,12 @@ import {
   shortId,
 } from '../lib/format'
 import {
+  listHelpQueuePositions,
+  listSessionAssistanceNotes,
   listSessionHelpRequests,
   requestHelp,
   resolveHelpRequest,
+  sortHelpRequestsForQueue,
 } from '../lib/help'
 import {
   decidePermission,
@@ -40,6 +48,7 @@ import {
   revokePermission,
 } from '../lib/permissions'
 import { errorResult, okResult, type DataResult } from '../lib/postgrest'
+import { listPracticeTerminalLogs } from '../lib/practiceTerminal'
 import { joinSession, listProfilesByIds, sendHeartbeat } from '../lib/sessions'
 import {
   listSessionTasks,
@@ -47,6 +56,11 @@ import {
   upsertOwnTaskProgress,
 } from '../lib/tasks'
 import { useNowTick, usePolling } from '../lib/usePolling'
+import {
+  resolveTaskAutoCheckRule,
+  type TaskAutoCheckRule,
+} from '../workspace/practiceAutoCheck'
+import { PracticeTerminalPanel } from '../workspace/PracticeTerminalPanel'
 import type { WorkspacePermissionState } from '../workspace/types'
 import { WorkspaceBoundaryPanel } from '../workspace/WorkspaceBoundaryPanel'
 import type { AppNavSection, DashboardNavBadges } from './ProtectedAppShell'
@@ -67,6 +81,9 @@ interface ParticipantSessionBundle {
   tasks: TaskRow[]
   progress: TaskProgressRow[]
   helpRequests: HelpRequestRow[]
+  queuePositions: HelpQueuePositionRow[]
+  assistanceNotes: AssistanceNoteRow[]
+  terminalLogs: PracticeTerminalLogRow[]
   grants: PermissionGrantRow[]
   instructorProfile: ProfileRow | null
 }
@@ -190,13 +207,27 @@ export function ParticipantDashboard({
       return errorResult(new Error('No session selected.'), 'NO_SESSION')
     }
 
-    const [tasksRes, helpRes, grantsRes, profilesRes] = await Promise.all([
+    const [
+      tasksRes,
+      helpRes,
+      grantsRes,
+      profilesRes,
+      queueRes,
+      notesRes,
+      terminalLogsRes,
+    ] = await Promise.all([
       listSessionTasks(sessionId),
       listSessionHelpRequests(sessionId),
       listSessionPermissionGrants(sessionId),
       instructorId
         ? listProfilesByIds([instructorId])
         : Promise.resolve(okResult([])),
+      listHelpQueuePositions(sessionId),
+      listSessionAssistanceNotes(sessionId),
+      listPracticeTerminalLogs(sessionId, {
+        participantId: currentUserId,
+        limit: 80,
+      }),
     ])
 
     const firstFailure = [tasksRes, helpRes, grantsRes].find((r) => !r.ok)
@@ -214,13 +245,16 @@ export function ParticipantDashboard({
       tasks,
       progress: progressRes.data,
       helpRequests: helpRes.ok ? helpRes.data : [],
+      queuePositions: queueRes.ok ? queueRes.data : [],
+      assistanceNotes: notesRes.ok ? notesRes.data : [],
+      terminalLogs: terminalLogsRes.ok ? terminalLogsRes.data : [],
       grants: grantsRes.ok ? grantsRes.data : [],
       instructorProfile:
         profilesRes.ok && profilesRes.data.length > 0
           ? profilesRes.data[0]
           : null,
     })
-  }, [instructorId, sessionId])
+  }, [currentUserId, instructorId, sessionId])
 
   const poll = usePolling<ParticipantSessionBundle>(fetchParticipantBundle, {
     enabled: Boolean(sessionId),
@@ -274,12 +308,39 @@ export function ParticipantDashboard({
     [poll.data?.progress],
   )
   const helpRequests = useMemo(
-    () => poll.data?.helpRequests ?? [],
+    () => sortHelpRequestsForQueue(poll.data?.helpRequests ?? []),
     [poll.data?.helpRequests],
+  )
+  const queuePositions = useMemo(
+    () => poll.data?.queuePositions ?? [],
+    [poll.data?.queuePositions],
+  )
+  const assistanceNotes = useMemo(
+    () => poll.data?.assistanceNotes ?? [],
+    [poll.data?.assistanceNotes],
+  )
+  const terminalLogs = useMemo(
+    () => poll.data?.terminalLogs ?? [],
+    [poll.data?.terminalLogs],
   )
   const grants = useMemo(() => poll.data?.grants ?? [], [poll.data?.grants])
   const instructorDisplayName =
     poll.data?.instructorProfile?.display_name?.trim() || 'Your instructor'
+
+  const queuePositionByHelpId = useMemo(() => {
+    const map: Record<string, HelpQueuePositionRow> = {}
+    for (const slot of queuePositions) {
+      if (slot.help_request_id) {
+        map[slot.help_request_id] = slot
+      }
+    }
+    return map
+  }, [queuePositions])
+
+  const myTopQueueSlot = useMemo(
+    () => queuePositions.find((slot) => slot.is_mine) ?? null,
+    [queuePositions],
+  )
 
   const helpTaskId = useMemo(
     () => (tasks.some((t) => t.id === rawHelpTaskId) ? rawHelpTaskId : ''),
@@ -296,11 +357,17 @@ export function ParticipantDashboard({
     return map
   }, [currentUserId, progressRows])
 
-  const completedTasksCount = useMemo(
-    () =>
-      tasks.filter((t) => ownProgressByTaskId[t.id]?.status === 'done').length,
-    [ownProgressByTaskId, tasks],
-  )
+  const completedTaskIds = useMemo(() => {
+    const set = new Set<string>()
+    for (const task of tasks) {
+      if (ownProgressByTaskId[task.id]?.status === 'done') {
+        set.add(task.id)
+      }
+    }
+    return set
+  }, [ownProgressByTaskId, tasks])
+
+  const completedTasksCount = completedTaskIds.size
 
   const openHelpCount = useMemo(
     () => helpRequests.filter((h) => h.status !== 'resolved').length,
@@ -432,6 +499,21 @@ export function ParticipantDashboard({
       void pulseHeartbeat(sessionId)
     }
     await poll.refresh()
+  }
+
+  const handleTaskAutoChecked = async (
+    task: TaskRow,
+    rule: TaskAutoCheckRule,
+    command: string,
+  ) => {
+    const existingNote = ownProgressByTaskId[task.id]?.note?.trim() ?? ''
+    const nextNote = existingNote
+      ? existingNote
+      : `Auto-checked via practice terminal: ${command} (${rule.label})`
+    await handleProgressUpdate(task.id, 'done', nextNote)
+    setActionSuccess(
+      `Step "${task.title}" auto-checked as Done from the practice terminal.`,
+    )
   }
 
   const handleRequestHelp = async (event: FormEvent<HTMLFormElement>) => {
@@ -708,8 +790,9 @@ export function ParticipantDashboard({
           </div>
           <p className="panel__description">
             Approving lets {instructorDisplayName} view your task statuses,
-            notes, and help messages for 15 minutes. No screen or terminal
-            access exists, and you can revoke access anytime.
+            notes, help messages, and simulated practice terminal log for 15
+            minutes. No screen sharing or real remote shell control exists, and
+            you can revoke access anytime.
           </p>
           <div className="cell-actions">
             <button
@@ -759,7 +842,7 @@ export function ParticipantDashboard({
                 {instructorDisplayName} has read-only access
               </h2>
               <p className="permission-banner__meta">
-                Task statuses &amp; notes only · Approved{' '}
+                Task statuses, notes &amp; simulated practice log only · Approved{' '}
                 <span className="mono-text">
                   {formatClockTime(grant.decided_at)}
                 </span>{' '}
@@ -856,6 +939,14 @@ export function ParticipantDashboard({
               </div>
             </div>
           </section>
+
+          {selectedSession && (
+            <SessionMeetCard
+              role="participant"
+              sessionActive={selectedSession.status === 'active'}
+              meetUrl={selectedSession.meet_url}
+            />
+          )}
 
           <div className="kpi-strip" aria-label="Participant summary">
             <button
@@ -1015,7 +1106,7 @@ export function ParticipantDashboard({
         </div>
       )}
 
-      {/* TASKS VIEW (Checklist + Notes/Snippet + Request Help — inspired by reference bottom-left) */}
+      {/* TASKS VIEW (Checklist + Notes/Snippet + Assistance Notes + Practice Terminal) */}
       {activeSection === 'tasks' && (
         <>
           <div className="console-header">
@@ -1026,12 +1117,23 @@ export function ParticipantDashboard({
               <p className="console-header__desc">
                 {selectedSession?.description?.trim()
                   ? selectedSession.description
-                  : 'Check off steps as you complete them and save notes or code snippets for your instructor.'}
+                  : 'Check off steps as you complete them, practice Linux commands, and see guidance notes from your instructor.'}
               </p>
             </div>
 
             {selectedSession && (
               <div className="console-header__actions">
+                {myTopQueueSlot && (
+                  <button
+                    type="button"
+                    className="queue-pos-pill queue-pos-pill--btn mono-text tabular"
+                    onClick={() => onSelectSection('help')}
+                    title="View your live position in the help queue"
+                  >
+                    Help queue #{myTopQueueSlot.queue_position} /{' '}
+                    {myTopQueueSlot.total_waiting}
+                  </button>
+                )}
                 <StatusBadge
                   tone={
                     heartbeatError
@@ -1062,6 +1164,14 @@ export function ParticipantDashboard({
             )}
           </div>
 
+          {selectedSession && (
+            <SessionMeetCard
+              role="participant"
+              sessionActive={selectedSession.status === 'active'}
+              meetUrl={selectedSession.meet_url}
+            />
+          )}
+
           {!selectedSession ? (
             <section className="panel">
               <div className="empty-state">
@@ -1070,8 +1180,8 @@ export function ParticipantDashboard({
                 </span>
                 <p className="empty-state__title">No session joined yet</p>
                 <p className="empty-state__desc">
-                  Join a workshop first to load your interactive task checklist
-                  and notes workspace.
+                  Join a workshop first to load your interactive task checklist,
+                  simulated practice terminal, and notes workspace.
                 </p>
                 <button
                   type="button"
@@ -1082,273 +1192,387 @@ export function ParticipantDashboard({
                 </button>
               </div>
             </section>
-          ) : poll.isLoading && !poll.data ? (
-            <div className="panel" role="status" aria-label="Loading tasks">
-              <div className="skeleton-stack">
-                <div className="skeleton-line skeleton-line--sm" />
-                <div className="skeleton-row" />
-                <div className="skeleton-row" />
-                <div className="skeleton-row" />
-              </div>
-            </div>
-          ) : tasks.length === 0 ? (
-            <section className="panel">
-              <div className="empty-state">
-                <span className="empty-state__icon" aria-hidden="true">
-                  <IconClipboard size={22} />
-                </span>
-                <p className="empty-state__title">No tasks published yet</p>
-                <p className="empty-state__desc">
-                  Your instructor has not added tasks yet. New steps appear here
-                  automatically every 4 seconds.
-                </p>
-              </div>
-            </section>
           ) : (
-            <div className="task-workspace-grid">
-              {/* Left column: Checklist */}
+            <>
+              {/* Instructor Assistance Notes directly in the participant workspace */}
               <section
-                className="panel"
-                aria-labelledby="participant-tasks-heading"
+                className={
+                  assistanceNotes.length > 0
+                    ? 'panel panel--attention'
+                    : 'panel'
+                }
+                id="participant-assistance-notes"
+                aria-labelledby="participant-assistance-notes-heading"
               >
-                <div className="panel__header panel__header--row">
-                  <div className="panel__header-copy">
+                <div className="panel__header">
+                  <div>
                     <h2
-                      id="participant-tasks-heading"
+                      id="participant-assistance-notes-heading"
                       className="panel__title"
                     >
-                      Checklist ({completedTasksCount}/{tasks.length})
+                      Instructor Assistance Notes ({assistanceNotes.length})
                     </h2>
                     <p className="panel__subtitle">
-                      Select a step to update status or edit notes.
+                      Guidance and tips sent by {instructorDisplayName} appear
+                      here live via polling.
                     </p>
                   </div>
-                  <span className="progress-fraction tabular">
-                    {Math.round((completedTasksCount / tasks.length) * 100)}%
-                  </span>
+                  {assistanceNotes.length > 0 && (
+                    <StatusBadge tone="ready" dot>
+                      {assistanceNotes.length}{' '}
+                      {assistanceNotes.length === 1 ? 'note' : 'notes'}
+                    </StatusBadge>
+                  )}
                 </div>
 
-                <div className="progress-bar" aria-hidden="true">
-                  <div
-                    className="progress-bar__fill"
-                    style={{
-                      width: `${Math.round((completedTasksCount / tasks.length) * 100)}%`,
-                    }}
-                  />
-                </div>
-
-                <div className="task-checklist" role="list">
-                  {tasks.map((task, idx) => {
-                    const row = ownProgressByTaskId[task.id]
-                    const status: TaskProgressStatus =
-                      row?.status ?? 'not_started'
-                    const isSelected = activeTask?.id === task.id
-                    const isSaving = busyKey === `progress-${task.id}`
-
-                    return (
+                {assistanceNotes.length === 0 ? (
+                  <p className="muted-copy">
+                    No assistance notes from {instructorDisplayName} yet. When
+                    your instructor sends guidance from the help queue or
+                    read-only assistance view, it shows up right here.
+                  </p>
+                ) : (
+                  <div className="stack stack--sm" role="list">
+                    {assistanceNotes.map((note) => (
                       <div
-                        key={task.id}
+                        key={note.id}
                         role="listitem"
-                        className={
-                          isSelected
-                            ? 'checklist-row checklist-row--selected'
-                            : 'checklist-row'
-                        }
+                        className="row-item row-item--attention"
                       >
-                        <button
-                          type="button"
-                          className="checklist-row__check"
-                          aria-label={
-                            status === 'done'
-                              ? `Mark "${task.title}" in progress`
-                              : `Mark "${task.title}" done`
-                          }
-                          disabled={isSaving}
-                          onClick={() =>
-                            void handleProgressUpdate(
-                              task.id,
-                              status === 'done' ? 'in_progress' : 'done',
-                            )
-                          }
-                        >
-                          {status === 'done' ? (
-                            <IconCheckCircle
-                              size={20}
-                              className="checklist-icon--done"
-                            />
-                          ) : (
-                            <IconCircle
-                              size={20}
-                              className={
-                                status === 'stuck' || status === 'in_progress'
-                                  ? 'checklist-icon--active'
-                                  : 'checklist-icon--idle'
-                              }
-                            />
-                          )}
-                        </button>
-
-                        <button
-                          type="button"
-                          className="checklist-row__body"
-                          onClick={() => setSelectedTaskId(task.id)}
-                        >
-                          <span className="checklist-row__title">
-                            <span className="step-num-inline tabular">
-                              {String(idx + 1).padStart(2, '0')}
-                            </span>{' '}
-                            {task.title}
+                        <div className="row-item__top">
+                          <div className="cell-actions">
+                            <span className="help-row__author">
+                              {instructorDisplayName}
+                            </span>
+                            {note.task_id && (
+                              <StatusBadge tone="neutral">
+                                {taskTitleById[note.task_id] ??
+                                  shortId(note.task_id)}
+                              </StatusBadge>
+                            )}
+                          </div>
+                          <span className="timestamp-text mono-text">
+                            {formatClockTime(note.created_at)}
                           </span>
-                          <span className="checklist-row__meta">
-                            {status === 'done'
-                              ? 'Done'
-                              : status === 'in_progress'
-                                ? 'In progress'
-                                : status === 'stuck'
-                                  ? 'Stuck · needs help'
-                                  : 'Not started'}
-                            {row?.note?.trim() ? ' · Note saved' : ''}
-                          </span>
-                        </button>
+                        </div>
+                        <p className="row-item__body">{note.body}</p>
                       </div>
-                    )
-                  })}
-                </div>
+                    ))}
+                  </div>
+                )}
               </section>
 
-              {/* Right column: Active task instructions + Notes / Code Snippet editor */}
-              {activeTask && (
-                <section
-                  className="panel task-editor-panel"
-                  aria-labelledby="active-task-heading"
-                >
-                  {(() => {
-                    const row = ownProgressByTaskId[activeTask.id]
-                    const currentStatus: TaskProgressStatus =
-                      row?.status ?? 'not_started'
-                    const currentNote =
-                      noteDrafts[activeTask.id] !== undefined
-                        ? noteDrafts[activeTask.id]
-                        : (row?.note ?? '')
-                    const noteDirty =
-                      noteDrafts[activeTask.id] !== undefined &&
-                      noteDrafts[activeTask.id] !== (row?.note ?? '')
-                    const isSaving = busyKey === `progress-${activeTask.id}`
+              {poll.isLoading && !poll.data ? (
+                <div className="panel" role="status" aria-label="Loading tasks">
+                  <div className="skeleton-stack">
+                    <div className="skeleton-line skeleton-line--sm" />
+                    <div className="skeleton-row" />
+                    <div className="skeleton-row" />
+                    <div className="skeleton-row" />
+                  </div>
+                </div>
+              ) : tasks.length === 0 ? (
+                <section className="panel">
+                  <div className="empty-state">
+                    <span className="empty-state__icon" aria-hidden="true">
+                      <IconClipboard size={22} />
+                    </span>
+                    <p className="empty-state__title">No tasks published yet</p>
+                    <p className="empty-state__desc">
+                      Your instructor has not added tasks yet. New steps appear
+                      here automatically every 4 seconds, and you can use the
+                      simulated practice terminal below anytime.
+                    </p>
+                  </div>
+                </section>
+              ) : (
+                <div className="task-workspace-grid">
+                  {/* Left column: Checklist */}
+                  <section
+                    className="panel"
+                    aria-labelledby="participant-tasks-heading"
+                  >
+                    <div className="panel__header panel__header--row">
+                      <div className="panel__header-copy">
+                        <h2
+                          id="participant-tasks-heading"
+                          className="panel__title"
+                        >
+                          Checklist ({completedTasksCount}/{tasks.length})
+                        </h2>
+                        <p className="panel__subtitle">
+                          Select a step to update status or edit notes.
+                        </p>
+                      </div>
+                      <span className="progress-fraction tabular">
+                        {Math.round((completedTasksCount / tasks.length) * 100)}%
+                      </span>
+                    </div>
 
-                    return (
-                      <>
-                        <div className="panel__header">
-                          <div>
-                            <p className="eyebrow">Selected Task</p>
-                            <h2
-                              id="active-task-heading"
-                              className="panel__title"
-                            >
-                              {activeTask.title}
-                            </h2>
-                          </div>
-                          {row && (
-                            <span className="timestamp-text mono-text">
-                              Saved {formatClockTime(row.updated_at)}
-                            </span>
-                          )}
-                        </div>
+                    <div className="progress-bar" aria-hidden="true">
+                      <div
+                        className="progress-bar__fill"
+                        style={{
+                          width: `${Math.round((completedTasksCount / tasks.length) * 100)}%`,
+                        }}
+                      />
+                    </div>
 
-                        {activeTask.instructions && (
-                          <div className="task-instructions-box">
-                            <p>{activeTask.instructions}</p>
-                          </div>
-                        )}
+                    <div className="task-checklist" role="list">
+                      {tasks.map((task, idx) => {
+                        const row = ownProgressByTaskId[task.id]
+                        const status: TaskProgressStatus =
+                          row?.status ?? 'not_started'
+                        const isSelected = activeTask?.id === task.id
+                        const isSaving = busyKey === `progress-${task.id}`
+                        const autoRule = resolveTaskAutoCheckRule(task)
 
-                        <div className="field">
-                          <label>Step status</label>
+                        return (
                           <div
-                            className="status-selector"
-                            role="group"
-                            aria-label={`Progress status for ${activeTask.title}`}
+                            key={task.id}
+                            role="listitem"
+                            className={
+                              isSelected
+                                ? 'checklist-row checklist-row--selected'
+                                : 'checklist-row'
+                            }
                           >
-                            {PROGRESS_OPTIONS.map((opt) => (
-                              <button
-                                key={opt.value}
-                                type="button"
-                                disabled={isSaving}
-                                className={
-                                  currentStatus === opt.value
-                                    ? `status-option status-option--active-${opt.value}`
-                                    : 'status-option'
+                            <button
+                              type="button"
+                              className="checklist-row__check"
+                              aria-label={
+                                status === 'done'
+                                  ? `Mark "${task.title}" in progress`
+                                  : `Mark "${task.title}" done`
+                              }
+                              disabled={isSaving}
+                              onClick={() =>
+                                void handleProgressUpdate(
+                                  task.id,
+                                  status === 'done' ? 'in_progress' : 'done',
+                                )
+                              }
+                            >
+                              {status === 'done' ? (
+                                <IconCheckCircle
+                                  size={20}
+                                  className="checklist-icon--done"
+                                />
+                              ) : (
+                                <IconCircle
+                                  size={20}
+                                  className={
+                                    status === 'stuck' ||
+                                    status === 'in_progress'
+                                      ? 'checklist-icon--active'
+                                      : 'checklist-icon--idle'
+                                  }
+                                />
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              className="checklist-row__body"
+                              onClick={() => setSelectedTaskId(task.id)}
+                            >
+                              <span className="checklist-row__title">
+                                <span className="step-num-inline tabular">
+                                  {String(idx + 1).padStart(2, '0')}
+                                </span>{' '}
+                                {task.title}
+                              </span>
+                              <span className="checklist-row__meta">
+                                {status === 'done'
+                                  ? 'Done'
+                                  : status === 'in_progress'
+                                    ? 'In progress'
+                                    : status === 'stuck'
+                                      ? 'Stuck · needs help'
+                                      : 'Not started'}
+                                {autoRule ? ' · Auto-check' : ''}
+                                {row?.note?.trim() ? ' · Note saved' : ''}
+                              </span>
+                            </button>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </section>
+
+                  {/* Right column: Active task instructions + Notes / Code Snippet editor */}
+                  {activeTask && (
+                    <section
+                      className="panel task-editor-panel"
+                      aria-labelledby="active-task-heading"
+                    >
+                      {(() => {
+                        const row = ownProgressByTaskId[activeTask.id]
+                        const currentStatus: TaskProgressStatus =
+                          row?.status ?? 'not_started'
+                        const currentNote =
+                          noteDrafts[activeTask.id] !== undefined
+                            ? noteDrafts[activeTask.id]
+                            : (row?.note ?? '')
+                        const noteDirty =
+                          noteDrafts[activeTask.id] !== undefined &&
+                          noteDrafts[activeTask.id] !== (row?.note ?? '')
+                        const isSaving = busyKey === `progress-${activeTask.id}`
+                        const autoRule = resolveTaskAutoCheckRule(activeTask)
+
+                        return (
+                          <>
+                            <div className="panel__header">
+                              <div>
+                                <p className="eyebrow">Selected Task</p>
+                                <h2
+                                  id="active-task-heading"
+                                  className="panel__title"
+                                >
+                                  {activeTask.title}
+                                </h2>
+                              </div>
+                              {row && (
+                                <span className="timestamp-text mono-text">
+                                  Saved {formatClockTime(row.updated_at)}
+                                </span>
+                              )}
+                            </div>
+
+                            {activeTask.instructions && (
+                              <div className="task-instructions-box">
+                                <p>{activeTask.instructions}</p>
+                              </div>
+                            )}
+
+                            {autoRule && (
+                              <div className="cell-actions">
+                                <StatusBadge
+                                  tone={
+                                    currentStatus === 'done'
+                                      ? 'ready'
+                                      : 'neutral'
+                                  }
+                                  dot={currentStatus === 'done'}
+                                >
+                                  <IconTerminal size={12} />
+                                  <span>
+                                    Practice auto-check: {autoRule.label}
+                                  </span>
+                                </StatusBadge>
+                              </div>
+                            )}
+
+                            <div className="field">
+                              <label>Step status</label>
+                              <div
+                                className="status-selector"
+                                role="group"
+                                aria-label={`Progress status for ${activeTask.title}`}
+                              >
+                                {PROGRESS_OPTIONS.map((opt) => (
+                                  <button
+                                    key={opt.value}
+                                    type="button"
+                                    disabled={isSaving}
+                                    className={
+                                      currentStatus === opt.value
+                                        ? `status-option status-option--active-${opt.value}`
+                                        : 'status-option'
+                                    }
+                                    onClick={() =>
+                                      void handleProgressUpdate(
+                                        activeTask.id,
+                                        opt.value,
+                                      )
+                                    }
+                                  >
+                                    {opt.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div className="field">
+                              <label htmlFor={`task-note-${activeTask.id}`}>
+                                <span>Notes &amp; code snippet</span>
+                                <span className="field__optional">
+                                  Shared only if you approve read-only access
+                                </span>
+                              </label>
+                              <textarea
+                                id={`task-note-${activeTask.id}`}
+                                className="textarea snippet-editor"
+                                placeholder="Paste a command, error output, or code snippet for this step…"
+                                value={currentNote}
+                                onChange={(e) =>
+                                  setNoteDrafts((prev) => ({
+                                    ...prev,
+                                    [activeTask.id]: e.target.value,
+                                  }))
                                 }
+                                maxLength={2000}
+                                disabled={isSaving}
+                              />
+                            </div>
+
+                            <div className="task-editor-panel__actions">
+                              <button
+                                type="button"
+                                className="btn btn--subtle btn--sm"
+                                disabled={isSaving || !noteDirty}
                                 onClick={() =>
                                   void handleProgressUpdate(
                                     activeTask.id,
-                                    opt.value,
+                                    currentStatus,
+                                    currentNote,
                                   )
                                 }
                               >
-                                {opt.label}
+                                {isSaving ? 'Saving…' : 'Save note'}
                               </button>
-                            ))}
-                          </div>
-                        </div>
 
-                        <div className="field">
-                          <label htmlFor={`task-note-${activeTask.id}`}>
-                            <span>Notes &amp; code snippet</span>
-                            <span className="field__optional">
-                              Shared only if you approve read-only access
-                            </span>
-                          </label>
-                          <textarea
-                            id={`task-note-${activeTask.id}`}
-                            className="textarea snippet-editor"
-                            placeholder="Paste a command, error output, or code snippet for this step…"
-                            value={currentNote}
-                            onChange={(e) =>
-                              setNoteDrafts((prev) => ({
-                                ...prev,
-                                [activeTask.id]: e.target.value,
-                              }))
-                            }
-                            maxLength={2000}
-                            disabled={isSaving}
-                          />
-                        </div>
-
-                        <div className="task-editor-panel__actions">
-                          <button
-                            type="button"
-                            className="btn btn--subtle btn--sm"
-                            disabled={isSaving || !noteDirty}
-                            onClick={() =>
-                              void handleProgressUpdate(
-                                activeTask.id,
-                                currentStatus,
-                                currentNote,
-                              )
-                            }
-                          >
-                            {isSaving ? 'Saving…' : 'Save note'}
-                          </button>
-
-                          <button
-                            type="button"
-                            className={
-                              !hasPendingGrant
-                                ? 'btn btn--subtle btn--sm task-editor-panel__help-btn'
-                                : 'btn btn--subtle btn--sm'
-                            }
-                            disabled={selectedSession.status !== 'active'}
-                            onClick={() => jumpToHelpForTask(activeTask.id)}
-                          >
-                            <IconChatBubble size={15} />
-                            Ask about this step
-                          </button>
-                        </div>
-                      </>
-                    )
-                  })()}
-                </section>
+                              <button
+                                type="button"
+                                className={
+                                  !hasPendingGrant
+                                    ? 'btn btn--subtle btn--sm task-editor-panel__help-btn'
+                                    : 'btn btn--subtle btn--sm'
+                                }
+                                disabled={selectedSession.status !== 'active'}
+                                onClick={() => jumpToHelpForTask(activeTask.id)}
+                              >
+                                <IconChatBubble size={15} />
+                                Ask about this step
+                              </button>
+                            </div>
+                          </>
+                        )
+                      })()}
+                    </section>
+                  )}
+                </div>
               )}
-            </div>
+
+              {/* Simulated Practice Terminal inside the Participant Workspace */}
+              <PracticeTerminalPanel
+                key={selectedSession.id}
+                sessionId={selectedSession.id}
+                participantId={currentUserId}
+                sessionActive={selectedSession.status === 'active'}
+                tasks={tasks}
+                activeTask={activeTask}
+                completedTaskIds={completedTaskIds}
+                hasActivePermissionGrant={activeApprovedGrants.length > 0}
+                persistedLogs={terminalLogs}
+                onTaskAutoChecked={handleTaskAutoChecked}
+                onLogPersisted={() => {
+                  if (selectedSession.status === 'active') {
+                    void pulseHeartbeat(selectedSession.id)
+                  }
+                }}
+              />
+            </>
           )}
         </>
       )}
@@ -1360,7 +1584,8 @@ export function ParticipantDashboard({
             <div className="console-header__copy">
               <h1 className="console-header__title">Request Help</h1>
               <p className="console-header__desc">
-                Queue a quiet request without interrupting the rest of the room.
+                Queue a quiet request, track your live place in line, and read
+                assistance notes from your instructor.
               </p>
             </div>
           </div>
@@ -1379,189 +1604,305 @@ export function ParticipantDashboard({
               </div>
             </section>
           ) : (
-            <div className="dashboard-grid dashboard-grid--two">
+            <>
+              {/* Live privacy-preserving Session Help Queue Order */}
               <section
-                id="participant-help-section"
                 className="panel"
-                aria-labelledby="participant-help-heading"
+                id="participant-queue-order-panel"
+                aria-labelledby="participant-queue-order-heading"
               >
                 <div className="panel__header">
                   <div>
-                    <h2 id="participant-help-heading" className="panel__title">
-                      Ask your instructor
+                    <h2
+                      id="participant-queue-order-heading"
+                      className="panel__title"
+                    >
+                      Live Help Queue Order ({queuePositions.length})
                     </h2>
                     <p className="panel__subtitle">
-                      Tie your question to a specific step for faster support.
+                      First-in, first-out queue order for this session. Other
+                      learners&apos; names and questions stay private.
                     </p>
                   </div>
+                  {myTopQueueSlot ? (
+                    <StatusBadge tone="warning" dot>
+                      You are #{myTopQueueSlot.queue_position} of{' '}
+                      {myTopQueueSlot.total_waiting}
+                    </StatusBadge>
+                  ) : (
+                    <StatusBadge tone="neutral">
+                      {queuePositions.length === 0
+                        ? 'Queue clear'
+                        : `${queuePositions.length} waiting`}
+                    </StatusBadge>
+                  )}
                 </div>
 
-                <form
-                  className="stack"
-                  onSubmit={handleRequestHelp}
-                  noValidate
-                  id="participant-help-form"
-                >
-                  <div className="field">
-                    <label htmlFor="help-task-select">
-                      <span>Related step</span>
-                      <span className="field__optional">Optional</span>
-                    </label>
-                    <select
-                      id="help-task-select"
-                      className="select"
-                      value={helpTaskId}
-                      onChange={(e) => {
-                        if (!sessionId) return
-                        const value = e.target.value
-                        setHelpTaskBySession((prev) => ({
-                          ...prev,
-                          [sessionId]: value,
-                        }))
-                      }}
-                      disabled={isSubmittingHelp}
-                    >
-                      <option value="">General workshop question</option>
-                      {tasks.map((t, idx) => (
-                        <option key={t.id} value={t.id}>
-                          Step {idx + 1}: {t.title}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="field">
-                    <label htmlFor="help-message-input">
-                      What is blocking you?
-                    </label>
-                    <textarea
-                      id="help-message-input"
-                      className={
-                        helpMessageError
-                          ? 'textarea input--error'
-                          : 'textarea'
-                      }
-                      placeholder="Paste the error message or explain where you got stuck…"
-                      value={helpMessage}
-                      onChange={(e) => {
-                        setHelpMessage(e.target.value)
-                        if (helpMessageError) setHelpMessageError(null)
-                      }}
-                      aria-invalid={Boolean(helpMessageError)}
-                      aria-describedby={
-                        helpMessageError ? 'help-message-error' : undefined
-                      }
-                      maxLength={2000}
-                      disabled={isSubmittingHelp}
-                      required
-                    />
-                    {helpMessageError && (
-                      <p
-                        id="help-message-error"
-                        className="field__error"
-                        role="alert"
-                      >
-                        {helpMessageError}
-                      </p>
-                    )}
-                  </div>
-
-                  <div>
-                    <button
-                      type="submit"
-                      id="participant-request-help-btn"
-                      className={
-                        !hasPendingGrant
-                          ? 'btn btn--primary btn--sm'
-                          : 'btn btn--subtle btn--sm'
-                      }
-                      disabled={
-                        isSubmittingHelp || selectedSession.status !== 'active'
-                      }
-                    >
-                      {isSubmittingHelp ? 'Sending…' : 'Send Help Request'}
-                    </button>
-                  </div>
-                </form>
-              </section>
-
-              <section className="panel" aria-labelledby="your-requests-heading">
-                <div className="panel__header">
-                  <div>
-                    <h2 id="your-requests-heading" className="panel__title">
-                      Your requests ({helpRequests.length})
-                    </h2>
-                    <p className="panel__subtitle">
-                      Live status updates as your instructor responds.
-                    </p>
-                  </div>
-                </div>
-
-                {helpRequests.length === 0 ? (
-                  <div className="empty-state">
-                    <span className="empty-state__icon" aria-hidden="true">
-                      <IconChatBubble size={20} />
-                    </span>
-                    <p className="empty-state__title">No help requests yet</p>
-                    <p className="empty-state__desc">
-                      Submitted requests appear here until marked resolved.
-                    </p>
-                  </div>
+                {queuePositions.length === 0 ? (
+                  <p className="muted-copy">
+                    No open help requests ahead of you right now.
+                  </p>
                 ) : (
-                  <div className="stack stack--sm">
-                    {helpRequests.map((hr) => (
+                  <div className="queue-order-strip" role="list">
+                    {queuePositions.map((slot) => (
                       <div
-                        key={hr.id}
+                        key={`${slot.queue_position}-${slot.help_request_id ?? 'anon'}`}
+                        role="listitem"
                         className={
-                          hr.status === 'open'
-                            ? 'row-item row-item--attention'
-                            : 'row-item'
+                          slot.is_mine
+                            ? 'queue-slot queue-slot--mine'
+                            : 'queue-slot'
                         }
                       >
-                        <div className="row-item__top">
-                          <StatusBadge
-                            tone={
-                              hr.status === 'resolved'
-                                ? 'ready'
-                                : hr.status === 'claimed'
-                                  ? 'info'
-                                  : 'warning'
-                            }
-                            dot={hr.status === 'resolved'}
-                          >
-                            {hr.status}
-                          </StatusBadge>
-                          <span className="timestamp-text mono-text">
-                            {formatClockTime(hr.created_at)}
-                          </span>
-                        </div>
-                        {hr.task_id && (
-                          <span className="muted-copy">
-                            Step:{' '}
-                            {taskTitleById[hr.task_id] ?? shortId(hr.task_id)}
-                          </span>
-                        )}
-                        <p className="row-item__body">{hr.message}</p>
-                        {hr.status !== 'resolved' && (
-                          <div>
-                            <button
-                              type="button"
-                              className="btn-text"
-                              disabled={busyKey === `resolve-${hr.id}`}
-                              onClick={() => void handleResolveHelp(hr.id)}
-                            >
-                              {busyKey === `resolve-${hr.id}`
-                                ? 'Resolving…'
-                                : 'Mark resolved'}
-                            </button>
-                          </div>
-                        )}
+                        <span className="queue-slot__num mono-text tabular">
+                          #{slot.queue_position}
+                        </span>
+                        <span className="queue-slot__label">
+                          {slot.is_mine ? 'You' : 'Participant'}
+                        </span>
+                        <StatusBadge
+                          tone={slot.status === 'claimed' ? 'info' : 'neutral'}
+                        >
+                          {slot.status === 'claimed'
+                            ? 'Being helped'
+                            : 'Waiting'}
+                        </StatusBadge>
                       </div>
                     ))}
                   </div>
                 )}
               </section>
-            </div>
+
+              <div className="dashboard-grid dashboard-grid--two">
+                <section
+                  id="participant-help-section"
+                  className="panel"
+                  aria-labelledby="participant-help-heading"
+                >
+                  <div className="panel__header">
+                    <div>
+                      <h2
+                        id="participant-help-heading"
+                        className="panel__title"
+                      >
+                        Ask your instructor
+                      </h2>
+                      <p className="panel__subtitle">
+                        Tie your question to a specific step for faster support.
+                      </p>
+                    </div>
+                  </div>
+
+                  <form
+                    className="stack"
+                    onSubmit={handleRequestHelp}
+                    noValidate
+                    id="participant-help-form"
+                  >
+                    <div className="field">
+                      <label htmlFor="help-task-select">
+                        <span>Related step</span>
+                        <span className="field__optional">Optional</span>
+                      </label>
+                      <select
+                        id="help-task-select"
+                        className="select"
+                        value={helpTaskId}
+                        onChange={(e) => {
+                          if (!sessionId) return
+                          const value = e.target.value
+                          setHelpTaskBySession((prev) => ({
+                            ...prev,
+                            [sessionId]: value,
+                          }))
+                        }}
+                        disabled={isSubmittingHelp}
+                      >
+                        <option value="">General workshop question</option>
+                        {tasks.map((t, idx) => (
+                          <option key={t.id} value={t.id}>
+                            Step {idx + 1}: {t.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="help-message-input">
+                        What is blocking you?
+                      </label>
+                      <textarea
+                        id="help-message-input"
+                        className={
+                          helpMessageError
+                            ? 'textarea input--error'
+                            : 'textarea'
+                        }
+                        placeholder="Paste the error message or explain where you got stuck…"
+                        value={helpMessage}
+                        onChange={(e) => {
+                          setHelpMessage(e.target.value)
+                          if (helpMessageError) setHelpMessageError(null)
+                        }}
+                        aria-invalid={Boolean(helpMessageError)}
+                        aria-describedby={
+                          helpMessageError ? 'help-message-error' : undefined
+                        }
+                        maxLength={2000}
+                        disabled={isSubmittingHelp}
+                        required
+                      />
+                      {helpMessageError && (
+                        <p
+                          id="help-message-error"
+                          className="field__error"
+                          role="alert"
+                        >
+                          {helpMessageError}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <button
+                        type="submit"
+                        id="participant-request-help-btn"
+                        className={
+                          !hasPendingGrant
+                            ? 'btn btn--primary btn--sm'
+                            : 'btn btn--subtle btn--sm'
+                        }
+                        disabled={
+                          isSubmittingHelp ||
+                          selectedSession.status !== 'active'
+                        }
+                      >
+                        {isSubmittingHelp ? 'Sending…' : 'Send Help Request'}
+                      </button>
+                    </div>
+                  </form>
+                </section>
+
+                <section
+                  className="panel"
+                  aria-labelledby="your-requests-heading"
+                >
+                  <div className="panel__header">
+                    <div>
+                      <h2 id="your-requests-heading" className="panel__title">
+                        Your requests ({helpRequests.length})
+                      </h2>
+                      <p className="panel__subtitle">
+                        Live queue position and instructor assistance notes.
+                      </p>
+                    </div>
+                  </div>
+
+                  {helpRequests.length === 0 ? (
+                    <div className="empty-state">
+                      <span className="empty-state__icon" aria-hidden="true">
+                        <IconChatBubble size={20} />
+                      </span>
+                      <p className="empty-state__title">No help requests yet</p>
+                      <p className="empty-state__desc">
+                        Submitted requests appear here with your place in the
+                        queue until marked resolved.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="stack stack--sm">
+                      {helpRequests.map((hr) => {
+                        const slot = queuePositionByHelpId[hr.id] ?? null
+                        const linkedNotes = assistanceNotes.filter(
+                          (n) => n.help_request_id === hr.id,
+                        )
+
+                        return (
+                          <div
+                            key={hr.id}
+                            className={
+                              hr.status === 'open' || hr.status === 'claimed'
+                                ? 'row-item row-item--attention'
+                                : 'row-item'
+                            }
+                          >
+                            <div className="row-item__top">
+                              <div className="cell-actions">
+                                {slot && (
+                                  <span className="queue-pos-pill mono-text tabular">
+                                    #{slot.queue_position} of{' '}
+                                    {slot.total_waiting}
+                                  </span>
+                                )}
+                                <StatusBadge
+                                  tone={
+                                    hr.status === 'resolved'
+                                      ? 'ready'
+                                      : hr.status === 'claimed'
+                                        ? 'info'
+                                        : 'warning'
+                                  }
+                                  dot={hr.status === 'resolved'}
+                                >
+                                  {hr.status}
+                                </StatusBadge>
+                              </div>
+                              <span className="timestamp-text mono-text">
+                                {formatClockTime(hr.created_at)}
+                              </span>
+                            </div>
+                            {hr.task_id && (
+                              <span className="muted-copy">
+                                Step:{' '}
+                                {taskTitleById[hr.task_id] ??
+                                  shortId(hr.task_id)}
+                              </span>
+                            )}
+                            <p className="row-item__body">{hr.message}</p>
+
+                            {linkedNotes.length > 0 && (
+                              <div className="help-sent-notes">
+                                <span className="help-sent-notes__label">
+                                  Assistance notes from {instructorDisplayName}
+                                </span>
+                                {linkedNotes.map((note) => (
+                                  <div
+                                    key={note.id}
+                                    className="help-sent-note-item"
+                                  >
+                                    <p className="help-sent-note-item__body">
+                                      {note.body}
+                                    </p>
+                                    <span className="timestamp-text mono-text">
+                                      {formatClockTime(note.created_at)}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {hr.status !== 'resolved' && (
+                              <div>
+                                <button
+                                  type="button"
+                                  className="btn-text"
+                                  disabled={busyKey === `resolve-${hr.id}`}
+                                  onClick={() => void handleResolveHelp(hr.id)}
+                                >
+                                  {busyKey === `resolve-${hr.id}`
+                                    ? 'Resolving…'
+                                    : 'Mark resolved'}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </section>
+              </div>
+            </>
           )}
         </div>
       )}

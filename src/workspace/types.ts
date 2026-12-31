@@ -1,6 +1,8 @@
 import type {
+  AssistanceNoteRow,
   HelpRequestRow,
   PermissionGrantRow,
+  PracticeTerminalLogRow,
   TaskProgressRow,
   TaskRow,
 } from '../lib/database.types'
@@ -17,6 +19,7 @@ export type WorkspacePermissionState =
 
 export type WorkspaceCapability =
   | 'read-only-snapshot'
+  | 'simulated-practice-terminal-log'
   | 'remote-desktop'
   | 'terminal'
   | 'co-editing'
@@ -33,6 +36,8 @@ export interface WorkspaceAssistanceSnapshot {
   readonly tasks: readonly TaskRow[]
   readonly progressByTaskId: Readonly<Record<string, TaskProgressRow>>
   readonly helpRequests: readonly HelpRequestRow[]
+  readonly terminalLogs: readonly PracticeTerminalLogRow[]
+  readonly assistanceNotes: readonly AssistanceNoteRow[]
 }
 
 /**
@@ -70,11 +75,14 @@ export const PLACEHOLDER_WORKSPACE_PROVIDER: WorkspaceProviderAdapter = {
 
 export const READ_ONLY_SNAPSHOT_WORKSPACE_PROVIDER: WorkspaceProviderAdapter = {
   id: 'mvp-readonly-task-snapshot',
-  displayName: 'Read-Only Task & Progress Snapshot Provider',
+  displayName: 'Read-Only Task, Notes & Practice Terminal Log Provider',
   connected: true,
   summary:
-    'MVP boundary wired to PostgreSQL PostgREST. When a participant approves a read_only grant, instructors inspect their task statuses, notes, and help context here. External remote desktop, terminal, co-editing, and code execution providers are out of scope and not connected.',
-  supportedCapabilities: ['read-only-snapshot'],
+    'MVP boundary wired to PostgreSQL PostgREST. When a participant approves a read_only grant, instructors inspect their task statuses, notes, help context, and simulated practice terminal log via 4s polling. Real remote desktop, real remote shell, co-editing, and remote code execution providers are out of scope and not connected.',
+  supportedCapabilities: [
+    'read-only-snapshot',
+    'simulated-practice-terminal-log',
+  ],
   outOfScopeCapabilities: [
     'remote-desktop',
     'terminal',

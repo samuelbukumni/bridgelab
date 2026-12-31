@@ -34,7 +34,7 @@ export async function listSessionTasks(
 
   const { data, error } = await client
     .from('tasks')
-    .select('id, session_id, title, instructions, sort_order, created_at')
+    .select('id, session_id, title, instructions, check_command, sort_order, created_at')
     .eq('session_id', sessionId)
     .order('sort_order', { ascending: true })
     .order('created_at', { ascending: true })
@@ -50,6 +50,7 @@ export async function createTask(params: {
   sessionId: string
   title: string
   instructions?: string
+  checkCommand?: string
   sortOrder?: number
 }): Promise<DataResult<TaskRow>> {
   const client = getPostgrestClient()
@@ -68,9 +69,10 @@ export async function createTask(params: {
       session_id: params.sessionId,
       title,
       instructions: params.instructions ?? '',
+      check_command: (params.checkCommand ?? '').trim().slice(0, 300),
       sort_order: params.sortOrder ?? 0,
     })
-    .select('id, session_id, title, instructions, sort_order, created_at')
+    .select('id, session_id, title, instructions, check_command, sort_order, created_at')
     .single()
 
   if (error) {
@@ -85,6 +87,7 @@ export async function updateTask(
   patch: {
     title?: string
     instructions?: string
+    checkCommand?: string
     sortOrder?: number
   },
 ): Promise<DataResult<TaskRow>> {
@@ -96,6 +99,7 @@ export async function updateTask(
   const payload: {
     title?: string
     instructions?: string
+    check_command?: string
     sort_order?: number
   } = {}
 
@@ -109,6 +113,9 @@ export async function updateTask(
   if (patch.instructions !== undefined) {
     payload.instructions = patch.instructions
   }
+  if (patch.checkCommand !== undefined) {
+    payload.check_command = patch.checkCommand.trim().slice(0, 300)
+  }
   if (patch.sortOrder !== undefined) {
     payload.sort_order = patch.sortOrder
   }
@@ -117,7 +124,7 @@ export async function updateTask(
     .from('tasks')
     .update(payload)
     .eq('id', taskId)
-    .select('id, session_id, title, instructions, sort_order, created_at')
+    .select('id, session_id, title, instructions, check_command, sort_order, created_at')
     .single()
 
   if (error) {
