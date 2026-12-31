@@ -1294,7 +1294,7 @@ export function ParticipantDashboard({
                           <label htmlFor={`task-note-${activeTask.id}`}>
                             <span>Notes &amp; code snippet</span>
                             <span className="field__optional">
-                              Shared only if you approve read-only access
+                              Visible to your session instructor
                             </span>
                           </label>
                           <textarea

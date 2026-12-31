@@ -235,7 +235,7 @@ export function WorkspaceBoundaryPanel({
           <p className="panel__description">
             {role === 'instructor'
               ? 'Approved grants share a timed, read-only view of the participant’s task progress, notes, and help messages. Live remote desktop, terminal, and code execution runtimes are not yet connected.'
-              : 'Instructors can only inspect your task progress and notes after you approve a request. Access expires automatically after 15 minutes and can be revoked anytime. Live remote desktop and terminal runtimes are not yet connected.'}
+              : 'Approving a request grants your instructor a timed 15-minute read-only assistance view of your task statuses, notes, and help messages. Access expires automatically after 15 minutes and can be revoked anytime. Live remote desktop and terminal runtimes are not yet connected.'}
           </p>
           <div className="capability-row">
             <StatusBadge tone={provider.connected ? 'ready' : 'unconnected'} dot>
