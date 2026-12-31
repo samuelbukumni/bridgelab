@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import {
   IconCalendar,
   IconChatBubble,
+  IconCheck,
   IconChevronDown,
   IconClipboard,
   IconClock,
@@ -13,7 +14,10 @@ import {
   IconShield,
   IconUsers,
 } from '../components/Icons'
+import { IconSwap } from '../components/IconSwap'
+import { OdometerCount } from '../components/OdometerCount'
 import { StatusBadge, type BadgeTone } from '../components/StatusBadge'
+import { getRowStaggerStyle } from '../lib/motion'
 import type {
   AuditLogRow,
   HelpRequestRow,
@@ -1040,7 +1044,12 @@ export function InstructorDashboard({
               className="btn btn--subtle btn--sm"
               onClick={() => void handleCopyJoinCode()}
             >
-              <IconCopy size={15} />
+              <IconSwap
+                active={copiedCode}
+                size={15}
+                defaultIcon={<IconCopy size={15} />}
+                activeIcon={<IconCheck size={15} />}
+              />
               {copiedCode ? 'Copied' : 'Copy code'}
             </button>
             <button
@@ -1118,7 +1127,9 @@ export function InstructorDashboard({
                 <IconSessions size={16} />
               </span>
               <span className="kpi-cell__label">Hosted Sessions</span>
-              <span className="kpi-cell__value tabular">{sessions.length}</span>
+              <span className="kpi-cell__value tabular">
+                <OdometerCount value={sessions.length} />
+              </span>
               <span className="kpi-cell__sub tabular">
                 {activeSessionsCount} live now
               </span>
@@ -1130,7 +1141,7 @@ export function InstructorDashboard({
               </span>
               <span className="kpi-cell__label">Active Participants</span>
               <span className="kpi-cell__value tabular">
-                {onlineParticipantsCount}
+                <OdometerCount value={onlineParticipantsCount} />
               </span>
               <span className="kpi-cell__sub tabular">
                 {participants.length} joined in selected
@@ -1153,7 +1164,7 @@ export function InstructorDashboard({
                     : 'kpi-cell__value tabular'
                 }
               >
-                {openHelpCount}
+                <OdometerCount value={openHelpCount} />
               </span>
               <span className="kpi-cell__sub tabular">
                 {claimedHelpCount} claimed · {helpRequests.length} total
@@ -1176,7 +1187,7 @@ export function InstructorDashboard({
                     : 'kpi-cell__value tabular'
                 }
               >
-                {activeGrants.length}
+                <OdometerCount value={activeGrants.length} />
               </span>
               <span className="kpi-cell__sub">
                 {activeGrants.length === 1 ? (
@@ -1294,7 +1305,7 @@ export function InstructorDashboard({
                     <span className="roster-table__head-right">Access</span>
                   </div>
 
-                  {participants.map((member) => {
+                  {participants.map((member, memberIdx) => {
                     const online = isPresenceOnline(
                       member.last_seen_at,
                       effectiveNowMs,
@@ -1351,10 +1362,11 @@ export function InstructorDashboard({
                     return (
                       <div
                         key={member.user_id}
+                        style={getRowStaggerStyle(memberIdx)}
                         className={
                           stuckCount > 0
-                            ? 'roster-row roster-row--attention'
-                            : 'roster-row'
+                            ? 'roster-row roster-row--attention stagger-row'
+                            : 'roster-row stagger-row'
                         }
                         role="listitem"
                       >
@@ -1505,10 +1517,11 @@ export function InstructorDashboard({
                               return (
                                 <div
                                   key={task.id}
+                                  style={getRowStaggerStyle(idx)}
                                   className={
                                     status === 'stuck'
-                                      ? 'snapshot-item snapshot-item--attention'
-                                      : 'snapshot-item'
+                                      ? 'snapshot-item snapshot-item--attention stagger-row'
+                                      : 'snapshot-item stagger-row'
                                   }
                                 >
                                   <div className="snapshot-item__top">
@@ -1668,7 +1681,11 @@ export function InstructorDashboard({
                 ) : (
                   <div className="stack stack--sm">
                     {tasks.map((task, idx) => (
-                      <div key={task.id} className="row-item">
+                      <div
+                        key={task.id}
+                        style={getRowStaggerStyle(idx)}
+                        className="row-item stagger-row"
+                      >
                         <div className="row-item__top">
                           <div className="snapshot-item__title-wrap">
                             <span className="step-num-inline tabular">
