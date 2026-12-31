@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import {
   IconCalendar,
   IconChatBubble,
-  IconCheckCircle,
-  IconCircle,
   IconClipboard,
   IconClock,
   IconCodeBadge,
@@ -11,7 +9,10 @@ import {
   IconSessions,
   IconShield,
 } from '../components/Icons'
+import { OdometerCount } from '../components/OdometerCount'
 import { StatusBadge, type BadgeTone } from '../components/StatusBadge'
+import { TaskCompletionRing } from '../components/TaskCompletionRing'
+import { getRowStaggerStyle } from '../lib/motion'
 import type {
   HelpRequestRow,
   PermissionGrantRow,
@@ -867,7 +868,9 @@ export function ParticipantDashboard({
                 <IconSessions size={16} />
               </span>
               <span className="kpi-cell__label">Joined Sessions</span>
-              <span className="kpi-cell__value tabular">{sessions.length}</span>
+              <span className="kpi-cell__value tabular">
+                <OdometerCount value={sessions.length} />
+              </span>
               <span className="kpi-cell__sub">
                 {selectedSession?.status === 'active'
                   ? '1 live selected'
@@ -884,8 +887,13 @@ export function ParticipantDashboard({
                 <IconClipboard size={16} />
               </span>
               <span className="kpi-cell__label">Tasks Completed</span>
-              <span className="kpi-cell__value tabular">
-                {completedTasksCount}/{tasks.length}
+              <span className="kpi-cell__value odometer-fraction tabular">
+                <OdometerCount value={completedTasksCount} />
+                <span className="odometer-fraction__sep" aria-hidden="true">
+                  /
+                </span>
+                <span className="sr-only"> of </span>
+                <OdometerCount value={tasks.length} />
               </span>
               <span className="kpi-cell__sub">
                 {tasks.length > 0
@@ -910,7 +918,7 @@ export function ParticipantDashboard({
                     : 'kpi-cell__value tabular'
                 }
               >
-                {openHelpCount}
+                <OdometerCount value={openHelpCount} />
               </span>
               <span className="kpi-cell__sub tabular">
                 {helpRequests.length} total in session
@@ -933,7 +941,7 @@ export function ParticipantDashboard({
                     : 'kpi-cell__value tabular'
                 }
               >
-                {activeApprovedGrants.length}
+                <OdometerCount value={activeApprovedGrants.length} />
               </span>
               <span className="kpi-cell__sub">
                 {activeApprovedGrants.length > 0
@@ -1124,7 +1132,10 @@ export function ParticipantDashboard({
                     </p>
                   </div>
                   <span className="progress-fraction tabular">
-                    {Math.round((completedTasksCount / tasks.length) * 100)}%
+                    <OdometerCount
+                      value={Math.round((completedTasksCount / tasks.length) * 100)}
+                      suffix="%"
+                    />
                   </span>
                 </div>
 
@@ -1149,10 +1160,11 @@ export function ParticipantDashboard({
                       <div
                         key={task.id}
                         role="listitem"
+                        style={getRowStaggerStyle(idx)}
                         className={
                           isSelected
-                            ? 'checklist-row checklist-row--selected'
-                            : 'checklist-row'
+                            ? 'checklist-row checklist-row--selected stagger-row'
+                            : 'checklist-row stagger-row'
                         }
                       >
                         <button
@@ -1171,21 +1183,7 @@ export function ParticipantDashboard({
                             )
                           }
                         >
-                          {status === 'done' ? (
-                            <IconCheckCircle
-                              size={20}
-                              className="checklist-icon--done"
-                            />
-                          ) : (
-                            <IconCircle
-                              size={20}
-                              className={
-                                status === 'stuck' || status === 'in_progress'
-                                  ? 'checklist-icon--active'
-                                  : 'checklist-icon--idle'
-                              }
-                            />
-                          )}
+                          <TaskCompletionRing status={status} size={20} />
                         </button>
 
                         <button

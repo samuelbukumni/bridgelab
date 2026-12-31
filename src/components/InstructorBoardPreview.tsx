@@ -1,3 +1,4 @@
+import { getRowStaggerStyle } from '../lib/motion'
 import {
   BrandLogoMark,
   IconChatBubble,
@@ -175,16 +176,17 @@ export function InstructorBoardPreview() {
               <span role="columnheader">Latest note</span>
             </div>
 
-            {PARTICIPANTS.map((person) => {
+            {PARTICIPANTS.map((person, idx) => {
               const pct = Math.round((person.completed / person.total) * 100)
               return (
                 <div
                   key={person.name}
                   role="row"
+                  style={getRowStaggerStyle(idx)}
                   className={
                     person.helpActive
-                      ? 'pw-table__row pw-table__row--help'
-                      : 'pw-table__row'
+                      ? 'pw-table__row pw-table__row--help stagger-row'
+                      : 'pw-table__row stagger-row'
                   }
                 >
                   <div className="pw-cell-person" role="cell">
