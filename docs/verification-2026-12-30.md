@@ -3,6 +3,7 @@
 - **Repository:** `samuelbukumni/bridgelab`
 - **Base commit verified:** `main` at `40a7b2d` (incorporates merged PRs #6, #7, and #8)
 - **Verification branch:** `chore/post-merge-verification`
+- **Merge status (updated 2026-12-31):** Merged to `main` via PR #10 (`2a5afca`). This document remains the historical 2026-12-30 static audit record; subsequent PR #11 (`80862e8`) added the accessible motion polish pass on `main`, and PR #12 (`feat/meet-practice-terminal`) remains open and unmerged.
 - **Scope & honesty statement:**
   - **Executed:** Static code audit of auth flow, participant-note visibility, and SQL migrations; `npm run lint` (`oxlint`) and `npm run build` (`tsc -b && vite build`) both before and after small hardening fixes.
   - **Not executed:** No live, preview, or local PostgreSQL/Better Auth backend tests were run in this session, and nothing was executed against production. The negative test cases in Section 5 are documented as a checklist to run against a preview or local (`aws amplifygen3 local run`) backend.
