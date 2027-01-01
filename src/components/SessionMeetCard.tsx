@@ -239,7 +239,7 @@ export function SessionMeetCard({
         </div>
       </div>
 
-      {isEditing && onSaveMeetUrl && (
+      {sessionActive && isEditing && onSaveMeetUrl && (
         <form
           className="meet-strip__editor"
           onSubmit={handleSave}

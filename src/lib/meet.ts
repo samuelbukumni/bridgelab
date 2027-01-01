@@ -87,11 +87,7 @@ export function validateAndNormalizeMeetUrl(
   }
 
   const pathAndQuery = `${parsed.pathname}${parsed.search}`
-  if (
-    parsed.pathname === '/' ||
-    !SAFE_MEET_PATH_PATTERN.test(pathAndQuery) ||
-    parsed.href.length > 500
-  ) {
+  if (parsed.pathname === '/') {
     return {
       ok: false,
       url: null,
@@ -100,9 +96,36 @@ export function validateAndNormalizeMeetUrl(
     }
   }
 
+  if (parsed.pathname.toLowerCase() === '/new') {
+    return {
+      ok: false,
+      url: null,
+      error:
+        'Paste the room link created by Google Meet (such as https://meet.google.com/abc-defg-hij), not the /new shortcut.',
+    }
+  }
+
+  const normalizedUrl = `${GOOGLE_MEET_ORIGIN}${pathAndQuery}`
+  if (normalizedUrl.length > 500) {
+    return {
+      ok: false,
+      url: null,
+      error: 'Google Meet link must be 500 characters or fewer.',
+    }
+  }
+
+  if (!SAFE_MEET_PATH_PATTERN.test(pathAndQuery)) {
+    return {
+      ok: false,
+      url: null,
+      error:
+        'That Google Meet link contains unsupported characters. Paste the exact link from Google Meet.',
+    }
+  }
+
   return {
     ok: true,
-    url: `${GOOGLE_MEET_ORIGIN}${pathAndQuery}`,
+    url: normalizedUrl,
     error: null,
   }
 }

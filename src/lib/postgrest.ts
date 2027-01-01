@@ -200,7 +200,7 @@ const KNOWN_RPC_FRIENDLY_MESSAGES: readonly {
   },
   {
     match: /help request message must be/i,
-    friendly: 'Enter a short description of what you need help with and try again.',
+    friendly: 'Help requests must be between 1 and 2,000 characters.',
   },
   {
     match: /only participants of an active session can request help/i,
@@ -271,7 +271,12 @@ const KNOWN_RPC_FRIENDLY_MESSAGES: readonly {
   },
   {
     match: /assistance note must be/i,
-    friendly: 'Write a short assistance note before sending.',
+    friendly: 'Assistance notes must be between 1 and 2,000 characters.',
+  },
+  {
+    match: /valid participant distinct from the instructor/i,
+    friendly:
+      'Select a valid participant in this session before sending an assistance note.',
   },
   {
     match: /only the session instructor can send assistance notes/i,

@@ -1,9 +1,9 @@
 # BridgeLab PostgreSQL Schema, RLS, and RPC Reference
 
-> **Status (Honest Disclosure):**
-> - The SQL migrations in `migrations/` and typed `@aws-amplifygen3/postgrest-js` data layer in `src/lib/` are authored and type-checked, **not yet applied to a live or local AWS Amplify Gen 3 PostgreSQL backend**.
-> - **RLS negative tests and `aws amplifygen3 db lint` have not been executed against a real PostgreSQL instance yet** and MUST be run against a local (`aws amplifygen3 local run`) or preview backend before wiring production dashboards.
-> - Dashboard views (`InstructorDashboard`, `ParticipantDashboard`) remain placeholder-labelled as **Not yet connected**; only typed data-layer modules and clearly labelled stub hooks are included in this change.
+> **Status (Updated Jan 1, 2027):**
+> - This document details the baseline schema authored in **migrations 1–2** (`20261228063000` and `20261228063100`). Subsequent migrations on `main` added upsert grants, session-scoped profile visibility, and the progress audit trigger (**migration 3**, `20261228080000` — see [`docs/verification-2026-12-30.md`](verification-2026-12-30.md)) as well as `sessions.meet_url`, `tasks.check_command`, `practice_terminal_logs`, `assistance_notes`, `send_assistance_note`, and `get_session_help_queue_positions` (**migration 4**, `20261231080000` — see [`docs/verification-2027-01-01.md`](verification-2027-01-01.md)).
+> - `InstructorDashboard` and `ParticipantDashboard` are wired to the typed `@aws-amplifygen3/postgrest-js` data layer on `main` (falling back honestly to **Not yet connected** when no backend env vars are configured).
+> - **Human verification still pending:** Confirm migration 4 (`20261231080000`) is applied on the live backend, and run `aws amplifygen3 db lint --schema public,private --fail-on error` plus the negative RLS tests in `docs/verification-2026-12-30.md` and `docs/verification-2027-01-01.md` against a local (`aws amplifygen3 local run`) or preview backend.
 
 ---
 

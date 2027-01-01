@@ -468,7 +468,7 @@ export function ParticipantDashboard({
     taskId: string,
     nextStatus: TaskProgressStatus,
     explicitNote?: string,
-  ) => {
+  ): Promise<boolean> => {
     setActionError(null)
     setActionSuccess(null)
     const existing = ownProgressByTaskId[taskId]
@@ -488,7 +488,7 @@ export function ParticipantDashboard({
 
     if (!res.ok) {
       setActionError(res.error)
-      return
+      return false
     }
 
     setNoteDrafts((prev) => {
@@ -500,21 +500,25 @@ export function ParticipantDashboard({
       void pulseHeartbeat(sessionId)
     }
     await poll.refresh()
+    return true
   }
 
   const handleTaskAutoChecked = async (
     task: TaskRow,
     rule: TaskAutoCheckRule,
     command: string,
-  ) => {
+  ): Promise<boolean> => {
     const existingNote = ownProgressByTaskId[task.id]?.note?.trim() ?? ''
     const nextNote = existingNote
       ? existingNote
       : `Auto-checked via practice terminal: ${command} (${rule.label})`
-    await handleProgressUpdate(task.id, 'done', nextNote)
-    setActionSuccess(
-      `Step "${task.title}" auto-checked as Done from the practice terminal.`,
-    )
+    const saved = await handleProgressUpdate(task.id, 'done', nextNote)
+    if (saved) {
+      setActionSuccess(
+        `Step "${task.title}" auto-checked as Done from the practice terminal.`,
+      )
+    }
+    return saved
   }
 
   const handleRequestHelp = async (event: FormEvent<HTMLFormElement>) => {
