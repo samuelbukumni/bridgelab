@@ -129,7 +129,7 @@ This step-by-step script walks through BridgeLab's real, implemented features on
      - Participant name and live `mm:ss left` countdown
      - Ordered task statuses (`01`, `02`), timestamps, and saved notes
      - Participant help messages
-   - Expand the **Workspace sharing** disclosure panel below to confirm the explicit badges `Read-only progress snapshots connected` and `External runtime: not yet connected` (confirming no remote desktop, real terminal, or code execution exists).
+   - Expand the **Workspace sharing** disclosure panel below to confirm the explicit badges `Read-only snapshots & simulated practice log connected` and `Real remote desktop / remote shell: not yet connected` (confirming no remote desktop, real terminal, or code execution exists).
 
 ### 7d. Participant revokes access immediately
 1. Switch to **Window B** and click **Revoke access** in the active-grant banner (or under **Audit** → **Permission History**).

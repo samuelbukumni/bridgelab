@@ -638,9 +638,15 @@ export function InstructorDashboard({
     setNewDescription('')
     setNewMeetUrl('')
     setShowCreateForm(false)
-    setActionSuccess(
-      `Session "${res.data.title}" created. Share the one-time join code below.`,
-    )
+    if (res.data.meet_url_error) {
+      setActionError(
+        `Session "${res.data.title}" was created (save the join code below), but the Google Meet link could not be saved: ${res.data.meet_url_error}`,
+      )
+    } else {
+      setActionSuccess(
+        `Session "${res.data.title}" created. Share the one-time join code below.`,
+      )
+    }
     await onSessionsChanged()
   }
 
@@ -1259,6 +1265,7 @@ export function InstructorDashboard({
       {selectedSession &&
         (activeSection === 'home' || activeSection === 'sessions') && (
           <SessionMeetCard
+            key={selectedSession.id}
             role="instructor"
             sessionActive={selectedSession.status === 'active'}
             meetUrl={selectedSession.meet_url}
@@ -2122,11 +2129,20 @@ export function InstructorDashboard({
                               if (helpNoteError) setHelpNoteError(null)
                             }}
                             aria-invalid={Boolean(helpNoteError)}
+                            aria-describedby={
+                              helpNoteError
+                                ? `help-note-error-${hr.id}`
+                                : undefined
+                            }
                             maxLength={2000}
                             disabled={busyKey === 'send-note'}
                           />
                           {helpNoteError && (
-                            <p className="field__error" role="alert">
+                            <p
+                              id={`help-note-error-${hr.id}`}
+                              className="field__error"
+                              role="alert"
+                            >
                               {helpNoteError}
                             </p>
                           )}
@@ -2428,6 +2444,7 @@ export function InstructorDashboard({
       {/* Workspace Boundary Panel (shows active read-only snapshot whenever inspecting, plus honest disclosure on Audit) */}
       {(inspectedSnapshot || activeSection === 'audit') && (
         <WorkspaceBoundaryPanel
+          key={inspectedSnapshot?.participantId ?? 'none'}
           role="instructor"
           permissionState={boundaryPermissionState}
           activeSnapshot={inspectedSnapshot}

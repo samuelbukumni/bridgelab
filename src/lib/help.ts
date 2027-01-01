@@ -174,6 +174,12 @@ export async function sendAssistanceNote(params: {
       'INVALID_INPUT',
     )
   }
+  if (body.length > 2000) {
+    return errorResult(
+      new Error('Keep assistance notes under 2,000 characters.'),
+      'INVALID_INPUT',
+    )
+  }
 
   const { data, error } = await client.rpc('send_assistance_note', {
     p_session_id: params.sessionId,
@@ -208,6 +214,12 @@ export async function requestHelp(params: {
   if (!message) {
     return errorResult(
       new Error('Please describe what you need help with.'),
+      'INVALID_INPUT',
+    )
+  }
+  if (message.length > 2000) {
+    return errorResult(
+      new Error('Keep help requests under 2,000 characters.'),
       'INVALID_INPUT',
     )
   }

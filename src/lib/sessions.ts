@@ -15,12 +15,17 @@ import type {
 } from './database.types'
 import {
   errorResult,
+  formatPostgrestError,
   getPostgrestClient,
   notConnectedResult,
   okResult,
   type DataResult,
   type PollingResourceStubState,
 } from './postgrest'
+
+export interface CreateSessionResult extends CreateSessionRpcRow {
+  meet_url_error?: string | null
+}
 
 export type {
   CreateSessionRpcRow,
@@ -224,7 +229,7 @@ export async function createSession(params: {
   title: string
   description?: string
   meetUrl?: string | null
-}): Promise<DataResult<CreateSessionRpcRow>> {
+}): Promise<DataResult<CreateSessionResult>> {
   const client = getPostgrestClient()
   if (!client) {
     return notConnectedResult('Session creation')
@@ -259,10 +264,21 @@ export async function createSession(params: {
 
   if (meetValidation.url) {
     // Persist the validated optional Google Meet link via instructor-only RLS update.
-    await client
+    const { error: meetError } = await client
       .from('sessions')
       .update({ meet_url: meetValidation.url })
       .eq('id', row.id)
+
+    if (meetError) {
+      console.error('[BridgeLab Data API]', {
+        code: meetError.code ?? null,
+        error: meetError,
+      })
+      return okResult({
+        ...row,
+        meet_url_error: formatPostgrestError(meetError),
+      })
+    }
   }
 
   return okResult(row)

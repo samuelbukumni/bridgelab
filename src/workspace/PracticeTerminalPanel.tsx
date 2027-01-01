@@ -51,7 +51,7 @@ interface PracticeTerminalPanelProps {
     task: TaskRow,
     rule: TaskAutoCheckRule,
     command: string,
-  ) => Promise<void>
+  ) => Promise<boolean>
   onLogPersisted?: () => void
 }
 
@@ -104,6 +104,16 @@ export function PracticeTerminalPanel({
   )
   const activeTaskDone = activeTask ? completedTaskIds.has(activeTask.id) : false
 
+  const computeClearCutoff = () => {
+    let cutoff = new Date().toISOString()
+    for (const row of persistedLogs) {
+      if (row.created_at > cutoff) {
+        cutoff = row.created_at
+      }
+    }
+    return cutoff
+  }
+
   // Merge persisted server logs with in-session local entries (deduped by id)
   const displayedEntries = useMemo<TerminalDisplayEntry[]>(() => {
     const byId = new Map<string, TerminalDisplayEntry>()
@@ -152,7 +162,7 @@ export function PracticeTerminalPanel({
     setHistoryCursor(null)
 
     if (result.clearScreen) {
-      setScreenClearedAt(new Date().toISOString())
+      setScreenClearedAt(computeClearCutoff())
       setLocalEntries([])
       setAutoCheckBanner(null)
       return
@@ -174,21 +184,32 @@ export function PracticeTerminalPanel({
       output: result.output,
       exitCode: result.exitCode,
       createdAt,
-      autoCheckedTaskTitle: matchedAutoCheck?.task.title ?? null,
+      autoCheckedTaskTitle: null,
       syncState: dataApiConfig.isConfigured && sessionActive ? 'saving' : 'local',
     }
 
     setLocalEntries((prev) => [...prev, initialEntry])
 
+    let savedAutoCheckTaskId: string | null = null
     if (matchedAutoCheck) {
-      setAutoCheckBanner(
-        `Auto-check passed for "${matchedAutoCheck.task.title}" (${matchedAutoCheck.rule.label}).`,
-      )
-      await onTaskAutoChecked(
+      const saved = await onTaskAutoChecked(
         matchedAutoCheck.task,
         matchedAutoCheck.rule,
         result.command,
       )
+      if (saved) {
+        savedAutoCheckTaskId = matchedAutoCheck.task.id
+        setAutoCheckBanner(
+          `Auto-check passed for "${matchedAutoCheck.task.title}" (${matchedAutoCheck.rule.label}).`,
+        )
+        setLocalEntries((prev) =>
+          prev.map((item) =>
+            item.id === tempId
+              ? { ...item, autoCheckedTaskTitle: matchedAutoCheck.task.title }
+              : item,
+          ),
+        )
+      }
     }
 
     if (dataApiConfig.isConfigured && sessionActive) {
@@ -200,7 +221,7 @@ export function PracticeTerminalPanel({
         command: result.command,
         output: result.output,
         exitCode: result.exitCode,
-        autoCheckedTaskId: matchedAutoCheck?.task.id ?? null,
+        autoCheckedTaskId: savedAutoCheckTaskId,
       })
 
       if (saveRes.ok) {
@@ -225,7 +246,7 @@ export function PracticeTerminalPanel({
         )
         if (!saveRes.notConnected) {
           setSyncNotice(
-            'Command ran locally, but the practice log could not sync right now. Try again shortly.',
+            `Command ran locally, but the practice log could not sync: ${saveRes.error}`,
           )
         }
       }
@@ -268,7 +289,7 @@ export function PracticeTerminalPanel({
   const handleResetEnvironment = async () => {
     setShellState(createInitialPracticeShellState())
     setLocalEntries([])
-    setScreenClearedAt(new Date().toISOString())
+    setScreenClearedAt(computeClearCutoff())
     setAutoCheckBanner(null)
     setSyncNotice(null)
     if (dataApiConfig.isConfigured) {
@@ -277,7 +298,7 @@ export function PracticeTerminalPanel({
       setIsClearingServer(false)
       if (!res.ok && !res.notConnected) {
         setSyncNotice(
-          'Practice folder reset locally, but previous server log entries could not be cleared.',
+          `Practice folder reset locally, but previous server log entries could not be cleared: ${res.error}`,
         )
       } else if (res.ok) {
         onLogPersisted?.()
@@ -325,7 +346,7 @@ export function PracticeTerminalPanel({
             type="button"
             className="btn-text"
             onClick={() => {
-              setScreenClearedAt(new Date().toISOString())
+              setScreenClearedAt(computeClearCutoff())
               setLocalEntries([])
               setAutoCheckBanner(null)
             }}
