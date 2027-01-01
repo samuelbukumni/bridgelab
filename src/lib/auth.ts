@@ -286,7 +286,7 @@ function syncSignedInStore(session: Session): void {
 const MSG_ACCOUNT_NOT_FOUND =
   'No account found with this email. Create an account first, or check the email spelling.'
 const MSG_WRONG_PASSWORD =
-  'Wrong password for this email. Try again or reset your password.'
+  'Wrong password for this email. Check your password and try again.'
 const MSG_WRONG_PASSWORD_OR_NO_ACCOUNT =
   'Wrong password for this email, or no account exists with this email yet. Try again, or create an account first.'
 const MSG_INVALID_EMAIL = 'That email address does not look complete.'
@@ -382,7 +382,8 @@ export function classifyAuthError(error: unknown): FormattedAuthError {
 
     if (
       normalizedCode === 'email_not_confirmed' ||
-      normalizedCode === 'email_not_verified'
+      normalizedCode === 'email_not_verified' ||
+      normalizedCode === 'provider_email_needs_verification'
     ) {
       return { message: MSG_EMAIL_NOT_VERIFIED }
     }

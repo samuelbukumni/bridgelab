@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { IconAlert, IconEye, IconEyeOff } from '../components/Icons'
+import { IconSwap } from '../components/IconSwap'
 import { Navbar } from '../components/Navbar'
 import {
   authConfig,
@@ -230,7 +231,12 @@ export function SignInPage() {
                   aria-controls="sign-in-password"
                   disabled={isSubmitting}
                 >
-                  {showPassword ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                  <IconSwap
+                    active={showPassword}
+                    size={18}
+                    defaultIcon={<IconEye size={18} />}
+                    activeIcon={<IconEyeOff size={18} />}
+                  />
                 </button>
               </div>
               {fieldErrors.password ? (
