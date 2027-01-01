@@ -632,3 +632,111 @@ export function IconRefresh({ size = 15, ...props }: IconProps) {
     </svg>
   )
 }
+
+export function IconExternalLink({ size = 15, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      {...props}
+    >
+      <path
+        d="M11.5 3.75H16.25V8.5M16 4L9.25 10.75"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M14.75 11.75V14.75C14.75 15.58 14.08 16.25 13.25 16.25H5.25C4.42 16.25 3.75 15.58 3.75 14.75V6.75C3.75 5.92 4.42 5.25 5.25 5.25H8.25"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+export function IconVideo({ size = 16, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      {...props}
+    >
+      <rect
+        x="2.75"
+        y="5.25"
+        width="10"
+        height="9.5"
+        rx="2"
+        stroke="currentColor"
+        strokeWidth="1.65"
+      />
+      <path
+        d="M12.75 8.5L17.25 6V14L12.75 11.5V8.5Z"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+export function IconTerminal({ size = 16, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      {...props}
+    >
+      <rect
+        x="2.5"
+        y="3.75"
+        width="15"
+        height="12.5"
+        rx="2.25"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+      <path
+        d="M6.25 8.25L8.75 10.25L6.25 12.25M10.5 12.25H13.75"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+export function IconSend({ size = 15, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      {...props}
+    >
+      <path
+        d="M16.75 3.5L9.25 11M16.75 3.5L12.25 16.5L9.25 11L3.5 8L16.75 3.5Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}

@@ -10,18 +10,23 @@ import {
   IconCopy,
   IconPlus,
   IconRefresh,
+  IconSend,
   IconSessions,
   IconShield,
+  IconTerminal,
   IconUsers,
 } from '../components/Icons'
+import { SessionMeetCard } from '../components/SessionMeetCard'
 import { IconSwap } from '../components/IconSwap'
 import { OdometerCount } from '../components/OdometerCount'
 import { StatusBadge, type BadgeTone } from '../components/StatusBadge'
 import { getRowStaggerStyle } from '../lib/motion'
 import type {
+  AssistanceNoteRow,
   AuditLogRow,
   HelpRequestRow,
   PermissionGrantRow,
+  PracticeTerminalLogRow,
   ProfileRow,
   PublicSession,
   SessionMemberRow,
@@ -39,9 +44,16 @@ import {
 } from '../lib/format'
 import {
   claimHelpRequest,
+  listSessionAssistanceNotes,
   listSessionHelpRequests,
   resolveHelpRequest,
+  sendAssistanceNote,
+  sortHelpRequestsForQueue,
 } from '../lib/help'
+import {
+  GOOGLE_MEET_CREATE_URL,
+  validateAndNormalizeMeetUrl,
+} from '../lib/meet'
 import {
   isPermissionGrantCurrentlyActive,
   listSessionAuditLog,
@@ -49,6 +61,7 @@ import {
   requestPermission,
 } from '../lib/permissions'
 import { errorResult, okResult, type DataResult } from '../lib/postgrest'
+import { listPracticeTerminalLogs } from '../lib/practiceTerminal'
 import {
   createSession,
   listProfilesByIds,
@@ -63,6 +76,7 @@ import {
   listTaskProgress,
 } from '../lib/tasks'
 import { useNowTick, usePolling } from '../lib/usePolling'
+import { resolveTaskAutoCheckRule } from '../workspace/practiceAutoCheck'
 import type {
   WorkspaceAssistanceSnapshot,
   WorkspacePermissionState,
@@ -94,6 +108,8 @@ interface InstructorSessionBundle {
   grants: PermissionGrantRow[]
   auditLog: AuditLogRow[]
   profiles: ProfileRow[]
+  assistanceNotes: AssistanceNoteRow[]
+  terminalLogs: PracticeTerminalLogRow[]
 }
 
 function getTimeGreeting(): string {
@@ -191,13 +207,24 @@ export function InstructorDashboard({
   const [showCreateForm, setShowCreateForm] = useState(false)
   const [newTitle, setNewTitle] = useState('')
   const [newDescription, setNewDescription] = useState('')
+  const [newMeetUrl, setNewMeetUrl] = useState('')
   const [sessionTitleError, setSessionTitleError] = useState<string | null>(null)
+  const [newMeetUrlError, setNewMeetUrlError] = useState<string | null>(null)
   const [isCreatingSession, setIsCreatingSession] = useState(false)
 
   const [taskTitle, setTaskTitle] = useState('')
   const [taskInstructions, setTaskInstructions] = useState('')
+  const [taskCheckCommand, setTaskCheckCommand] = useState('')
   const [taskTitleError, setTaskTitleError] = useState<string | null>(null)
   const [isAddingTask, setIsAddingTask] = useState(false)
+
+  const [noteComposerHelpId, setNoteComposerHelpId] = useState<string | null>(
+    null,
+  )
+  const [helpNoteDrafts, setHelpNoteDrafts] = useState<Record<string, string>>(
+    {},
+  )
+  const [helpNoteError, setHelpNoteError] = useState<string | null>(null)
 
   const [expandedParticipants, setExpandedParticipants] = useState<
     Record<string, boolean>
@@ -231,14 +258,23 @@ export function InstructorDashboard({
       return errorResult(new Error('No session selected.'), 'NO_SESSION')
     }
 
-    const [membersRes, tasksRes, helpRes, grantsRes, auditRes] =
-      await Promise.all([
-        listSessionMembers(sessionId),
-        listSessionTasks(sessionId),
-        listSessionHelpRequests(sessionId),
-        listSessionPermissionGrants(sessionId),
-        listSessionAuditLog(sessionId, { limit: 60 }),
-      ])
+    const [
+      membersRes,
+      tasksRes,
+      helpRes,
+      grantsRes,
+      auditRes,
+      notesRes,
+      terminalLogsRes,
+    ] = await Promise.all([
+      listSessionMembers(sessionId),
+      listSessionTasks(sessionId),
+      listSessionHelpRequests(sessionId),
+      listSessionPermissionGrants(sessionId),
+      listSessionAuditLog(sessionId, { limit: 60 }),
+      listSessionAssistanceNotes(sessionId),
+      listPracticeTerminalLogs(sessionId, { limit: 120 }),
+    ])
 
     const firstFailure = [
       membersRes,
@@ -256,6 +292,8 @@ export function InstructorDashboard({
     const helpRequests = helpRes.ok ? helpRes.data : []
     const grants = grantsRes.ok ? grantsRes.data : []
     const auditLog = auditRes.ok ? auditRes.data : []
+    const assistanceNotes = notesRes.ok ? notesRes.data : []
+    const terminalLogs = terminalLogsRes.ok ? terminalLogsRes.data : []
 
     const referencedUserIds = [
       currentUserId,
@@ -282,6 +320,8 @@ export function InstructorDashboard({
       grants,
       auditLog,
       profiles: profilesRes.ok ? profilesRes.data : [],
+      assistanceNotes,
+      terminalLogs,
     })
   }, [currentUserId, sessionId])
 
@@ -342,9 +382,28 @@ export function InstructorDashboard({
   const tasks = useMemo(() => bundle?.tasks ?? [], [bundle?.tasks])
   const progressRows = useMemo(() => bundle?.progress ?? [], [bundle?.progress])
   const helpRequests = useMemo(
-    () => bundle?.helpRequests ?? [],
+    () => sortHelpRequestsForQueue(bundle?.helpRequests ?? []),
     [bundle?.helpRequests],
   )
+  const assistanceNotes = useMemo(
+    () => bundle?.assistanceNotes ?? [],
+    [bundle?.assistanceNotes],
+  )
+  const terminalLogs = useMemo(
+    () => bundle?.terminalLogs ?? [],
+    [bundle?.terminalLogs],
+  )
+  const activeHelpQueuePositionById = useMemo(() => {
+    const map: Record<string, number> = {}
+    let pos = 0
+    for (const hr of helpRequests) {
+      if (hr.status !== 'resolved') {
+        pos += 1
+        map[hr.id] = pos
+      }
+    }
+    return map
+  }, [helpRequests])
   const grants = useMemo(() => bundle?.grants ?? [], [bundle?.grants])
   const auditLog = useMemo(() => bundle?.auditLog ?? [], [bundle?.auditLog])
 
@@ -495,14 +554,22 @@ export function InstructorDashboard({
       helpRequests: helpRequests.filter(
         (h) => h.participant_id === grant.participant_id,
       ),
+      terminalLogs: terminalLogs.filter(
+        (log) => log.participant_id === grant.participant_id,
+      ),
+      assistanceNotes: assistanceNotes.filter(
+        (note) => note.participant_id === grant.participant_id,
+      ),
     }
   }, [
+    assistanceNotes,
     grants,
     helpRequests,
     progressByUser,
     resolvedInspectedGrantId,
     resolveUserName,
     tasks,
+    terminalLogs,
   ])
 
   const handleInspectGrant = useCallback(
@@ -538,6 +605,7 @@ export function InstructorDashboard({
     setActionError(null)
     setActionSuccess(null)
     setSessionTitleError(null)
+    setNewMeetUrlError(null)
 
     const trimmedTitle = newTitle.trim()
     if (!trimmedTitle) {
@@ -545,10 +613,17 @@ export function InstructorDashboard({
       return
     }
 
+    const meetValidation = validateAndNormalizeMeetUrl(newMeetUrl)
+    if (!meetValidation.ok) {
+      setNewMeetUrlError(meetValidation.error)
+      return
+    }
+
     setIsCreatingSession(true)
     const res = await createSession({
       title: trimmedTitle,
       description: newDescription.trim(),
+      meetUrl: meetValidation.url,
     })
     setIsCreatingSession(false)
 
@@ -561,11 +636,34 @@ export function InstructorDashboard({
     onSelectSession(res.data.id)
     setNewTitle('')
     setNewDescription('')
+    setNewMeetUrl('')
     setShowCreateForm(false)
     setActionSuccess(
       `Session "${res.data.title}" created. Share the one-time join code below.`,
     )
     await onSessionsChanged()
+  }
+
+  const handleSaveMeetUrl = async (
+    nextUrl: string | null,
+  ): Promise<{ ok: boolean; error?: string | null }> => {
+    if (!selectedSession) {
+      return { ok: false, error: 'Select a session first.' }
+    }
+    setActionError(null)
+    setActionSuccess(null)
+    const res = await updateSession(selectedSession.id, { meet_url: nextUrl })
+    if (!res.ok) {
+      setActionError(res.error)
+      return { ok: false, error: res.error }
+    }
+    setActionSuccess(
+      nextUrl
+        ? 'Google Meet link saved. Participants can now open it in a new tab.'
+        : 'Google Meet link removed from this session.',
+    )
+    await onSessionsChanged()
+    return { ok: true }
   }
 
   const handleEndSession = async () => {
@@ -601,6 +699,7 @@ export function InstructorDashboard({
       sessionId,
       title: trimmedTitle,
       instructions: taskInstructions.trim(),
+      checkCommand: taskCheckCommand.trim(),
       sortOrder: tasks.length,
     })
     setIsAddingTask(false)
@@ -612,6 +711,7 @@ export function InstructorDashboard({
 
     setTaskTitle('')
     setTaskInstructions('')
+    setTaskCheckCommand('')
     setActionSuccess(`Published task "${res.data.title}".`)
     await poll.refresh()
   }
@@ -653,6 +753,35 @@ export function InstructorDashboard({
       return
     }
     await poll.refresh()
+  }
+
+  const handleSendAssistanceNote = async (params: {
+    participantId: string
+    body: string
+    taskId?: string | null
+    helpRequestId?: string | null
+  }): Promise<boolean> => {
+    if (!sessionId) return false
+    setActionError(null)
+    setActionSuccess(null)
+    setBusyKey('send-note')
+    const res = await sendAssistanceNote({
+      sessionId,
+      participantId: params.participantId,
+      body: params.body,
+      taskId: params.taskId ?? null,
+      helpRequestId: params.helpRequestId ?? null,
+    })
+    setBusyKey(null)
+    if (!res.ok) {
+      setActionError(res.error)
+      return false
+    }
+    setActionSuccess(
+      `Assistance note sent to ${resolveUserName(params.participantId)}'s workspace.`,
+    )
+    await poll.refresh()
+    return true
   }
 
   const handleRequestPermission = async (participantId: string) => {
@@ -793,6 +922,53 @@ export function InstructorDashboard({
               Short context displayed under the session title.
             </p>
           </div>
+        </div>
+
+        <div className="field">
+          <label htmlFor="new-session-meet-url">
+            <span>Google Meet link</span>
+            <a
+              href={GOOGLE_MEET_CREATE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="field__optional meet-strip__helper-link"
+            >
+              Optional · Create Meet room in new tab ↗
+            </a>
+          </label>
+          <input
+            id="new-session-meet-url"
+            type="url"
+            className={newMeetUrlError ? 'input input--error' : 'input'}
+            placeholder="https://meet.google.com/abc-defg-hij"
+            value={newMeetUrl}
+            onChange={(e) => {
+              setNewMeetUrl(e.target.value)
+              if (newMeetUrlError) setNewMeetUrlError(null)
+            }}
+            aria-invalid={Boolean(newMeetUrlError)}
+            aria-describedby={
+              newMeetUrlError
+                ? 'new-session-meet-url-error'
+                : 'new-session-meet-url-help'
+            }
+            maxLength={500}
+            disabled={isCreatingSession}
+          />
+          {newMeetUrlError ? (
+            <p
+              id="new-session-meet-url-error"
+              className="field__error"
+              role="alert"
+            >
+              {newMeetUrlError}
+            </p>
+          ) : (
+            <p id="new-session-meet-url-help" className="field__helper">
+              External Google Meet link only — opens in a new tab for learners
+              (no embedded video or remote control).
+            </p>
+          )}
         </div>
 
         <div className="cell-actions">
@@ -1080,6 +1256,16 @@ export function InstructorDashboard({
         </div>
       )}
 
+      {selectedSession &&
+        (activeSection === 'home' || activeSection === 'sessions') && (
+          <SessionMeetCard
+            role="instructor"
+            sessionActive={selectedSession.status === 'active'}
+            meetUrl={selectedSession.meet_url}
+            onSaveMeetUrl={handleSaveMeetUrl}
+          />
+        )}
+
       {/* Active read-only permission countdown banner whenever a grant is live */}
       {selectedSession && activeGrants.length > 0 && !inspectedSnapshot && (
         <section className="permission-banner" role="status">
@@ -1093,7 +1279,8 @@ export function InstructorDashboard({
                 {resolveUserName(activeGrants[0].participant_id)}
               </h2>
               <p className="permission-banner__meta">
-                Task statuses &amp; notes shared with learner consent
+                Task statuses, notes &amp; simulated practice terminal log
+                shared with learner consent
               </p>
             </div>
           </div>
@@ -1616,7 +1803,7 @@ export function InstructorDashboard({
                       className={
                         taskTitleError ? 'input input--error' : 'input'
                       }
-                      placeholder="e.g. Deploy a static website on AWS S3"
+                      placeholder="e.g. Generate a practice SSH key"
                       value={taskTitle}
                       onChange={(e) => {
                         setTaskTitle(e.target.value)
@@ -1648,12 +1835,33 @@ export function InstructorDashboard({
                     <textarea
                       id="new-task-instructions"
                       className="textarea"
-                      placeholder="Steps, commands, expected output, or resource hints"
+                      placeholder="Steps, commands (e.g. `ssh-keygen -t ed25519`), expected output, or hints"
                       value={taskInstructions}
                       onChange={(e) => setTaskInstructions(e.target.value)}
                       maxLength={10000}
                       disabled={isAddingTask}
                     />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="new-task-check-command">
+                      <span>Practice terminal auto-check</span>
+                      <span className="field__optional">Optional</span>
+                    </label>
+                    <input
+                      id="new-task-check-command"
+                      type="text"
+                      className="input input--mono"
+                      placeholder="e.g. ssh-keygen, ls -la, file:~/.ssh/id_ed25519.pub"
+                      value={taskCheckCommand}
+                      onChange={(e) => setTaskCheckCommand(e.target.value)}
+                      maxLength={300}
+                      disabled={isAddingTask}
+                    />
+                    <p className="field__helper">
+                      Auto-marks this step done when a learner runs a matching
+                      command or creates a virtual file in the simulated
+                      practice terminal.
+                    </p>
                   </div>
                   <div>
                     <button
@@ -1680,37 +1888,48 @@ export function InstructorDashboard({
                   </div>
                 ) : (
                   <div className="stack stack--sm">
-                    {tasks.map((task, idx) => (
-                      <div
-                        key={task.id}
-                        style={getRowStaggerStyle(idx)}
-                        className="row-item stagger-row"
-                      >
-                        <div className="row-item__top">
-                          <div className="snapshot-item__title-wrap">
-                            <span className="step-num-inline tabular">
-                              {String(idx + 1).padStart(2, '0')}
-                            </span>
-                            <span className="row-item__title">
-                              {task.title}
-                            </span>
+                    {tasks.map((task, idx) => {
+                      const autoRule = resolveTaskAutoCheckRule(task)
+                      return (
+                        <div
+                          key={task.id}
+                          style={getRowStaggerStyle(idx)}
+                          className="row-item stagger-row"
+                        >
+                          <div className="row-item__top">
+                            <div className="snapshot-item__title-wrap">
+                              <span className="step-num-inline tabular">
+                                {String(idx + 1).padStart(2, '0')}
+                              </span>
+                              <span className="row-item__title">
+                                {task.title}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn-text btn-text--danger"
+                              disabled={busyKey === `del-task-${task.id}`}
+                              onClick={() => void handleDeleteTask(task.id)}
+                            >
+                              {busyKey === `del-task-${task.id}`
+                                ? 'Removing…'
+                                : 'Delete'}
+                            </button>
                           </div>
-                          <button
-                            type="button"
-                            className="btn-text btn-text--danger"
-                            disabled={busyKey === `del-task-${task.id}`}
-                            onClick={() => void handleDeleteTask(task.id)}
-                          >
-                            {busyKey === `del-task-${task.id}`
-                              ? 'Removing…'
-                              : 'Delete'}
-                          </button>
+                          {task.instructions && (
+                            <p className="row-item__body">{task.instructions}</p>
+                          )}
+                          {autoRule && (
+                            <div className="cell-actions">
+                              <StatusBadge tone="neutral">
+                                <IconTerminal size={12} />
+                                <span>Auto-check: {autoRule.label}</span>
+                              </StatusBadge>
+                            </div>
+                          )}
                         </div>
-                        {task.instructions && (
-                          <p className="row-item__body">{task.instructions}</p>
-                        )}
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 )}
               </div>
@@ -1728,8 +1947,10 @@ export function InstructorDashboard({
                 Help Queue ({helpRequests.length})
               </h2>
               <p className="panel__subtitle">
-                Claim learner requests, ask for timed read-only access, or mark
-                them resolved.
+                Ordered live in FIFO queue order (claimed first, then oldest
+                open request first). Claim requests, send assistance notes to
+                the participant&apos;s workspace, or request timed read-only
+                access.
               </p>
             </div>
             <StatusBadge tone={openHelpCount > 0 ? 'warning' : 'neutral'}>
@@ -1754,8 +1975,8 @@ export function InstructorDashboard({
               </span>
               <p className="empty-state__title">Help queue is clear</p>
               <p className="empty-state__desc">
-                When a participant requests assistance, it appears here with
-                their selected task.
+                When a participant requests assistance, it appears here in live
+                queue order with their selected task.
               </p>
               <button
                 type="button"
@@ -1768,23 +1989,43 @@ export function InstructorDashboard({
           ) : (
             <div className="stack stack--sm">
               {helpRequests.map((hr) => {
+                const queuePosition = activeHelpQueuePositionById[hr.id] ?? null
+                const totalActiveQueue = openHelpCount + claimedHelpCount
                 const latestGrant =
                   latestGrantByParticipant[hr.participant_id] ?? null
                 const grantActive =
                   latestGrant !== null &&
                   isPermissionGrantCurrentlyActive(latestGrant, effectiveNowMs)
+                const linkedNotes = assistanceNotes.filter(
+                  (n) =>
+                    n.help_request_id === hr.id ||
+                    (n.help_request_id === null &&
+                      n.participant_id === hr.participant_id &&
+                      (!hr.task_id || n.task_id === hr.task_id)),
+                )
+                const composerOpen = noteComposerHelpId === hr.id
+                const draftNote = helpNoteDrafts[hr.id] ?? ''
 
                 return (
                   <div
                     key={hr.id}
                     className={
-                      hr.status === 'open'
+                      hr.status === 'open' || hr.status === 'claimed'
                         ? 'row-item row-item--attention'
                         : 'row-item'
                     }
                   >
                     <div className="row-item__top">
                       <div className="cell-actions">
+                        {queuePosition !== null && (
+                          <span
+                            className="queue-pos-pill mono-text tabular"
+                            title={`Queue position ${queuePosition} of ${totalActiveQueue}`}
+                          >
+                            #{queuePosition}
+                            {totalActiveQueue > 1 ? ` / ${totalActiveQueue}` : ''}
+                          </span>
+                        )}
                         <span
                           className="help-row__author"
                           title={hr.participant_id}
@@ -1810,6 +2051,111 @@ export function InstructorDashboard({
 
                     <p className="row-item__body">{hr.message}</p>
 
+                    {linkedNotes.length > 0 && (
+                      <div className="help-sent-notes">
+                        <span className="help-sent-notes__label">
+                          Assistance notes sent to learner ({linkedNotes.length})
+                        </span>
+                        {linkedNotes.slice(0, 3).map((note) => (
+                          <div key={note.id} className="help-sent-note-item">
+                            <p className="help-sent-note-item__body">
+                              {note.body}
+                            </p>
+                            <span className="timestamp-text mono-text">
+                              {formatClockTime(note.created_at)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {composerOpen && (
+                      <form
+                        className="help-note-composer"
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          void (async () => {
+                            setHelpNoteError(null)
+                            if (!draftNote.trim()) {
+                              setHelpNoteError(
+                                'Write a short assistance note before sending.',
+                              )
+                              return
+                            }
+                            const ok = await handleSendAssistanceNote({
+                              participantId: hr.participant_id,
+                              body: draftNote,
+                              taskId: hr.task_id,
+                              helpRequestId: hr.id,
+                            })
+                            if (ok) {
+                              setHelpNoteDrafts((prev) => {
+                                const next = { ...prev }
+                                delete next[hr.id]
+                                return next
+                              })
+                              setNoteComposerHelpId(null)
+                            }
+                          })()
+                        }}
+                        noValidate
+                      >
+                        <div className="field">
+                          <label htmlFor={`help-note-input-${hr.id}`}>
+                            Assistance note for{' '}
+                            {resolveUserName(hr.participant_id)}
+                          </label>
+                          <textarea
+                            id={`help-note-input-${hr.id}`}
+                            className={
+                              helpNoteError
+                                ? 'textarea input--error'
+                                : 'textarea'
+                            }
+                            placeholder="Share guidance or a command tip — it appears directly in the learner's workspace…"
+                            value={draftNote}
+                            onChange={(e) => {
+                              setHelpNoteDrafts((prev) => ({
+                                ...prev,
+                                [hr.id]: e.target.value,
+                              }))
+                              if (helpNoteError) setHelpNoteError(null)
+                            }}
+                            aria-invalid={Boolean(helpNoteError)}
+                            maxLength={2000}
+                            disabled={busyKey === 'send-note'}
+                          />
+                          {helpNoteError && (
+                            <p className="field__error" role="alert">
+                              {helpNoteError}
+                            </p>
+                          )}
+                        </div>
+                        <div className="cell-actions">
+                          <button
+                            type="submit"
+                            className="btn btn--subtle btn--sm"
+                            disabled={busyKey === 'send-note'}
+                          >
+                            <IconSend size={14} />
+                            {busyKey === 'send-note'
+                              ? 'Sending…'
+                              : 'Send note to workspace'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-text"
+                            onClick={() => {
+                              setNoteComposerHelpId(null)
+                              setHelpNoteError(null)
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
                     <div className="cell-actions">
                       {hr.status === 'open' && (
                         <button
@@ -1821,6 +2167,26 @@ export function InstructorDashboard({
                           {busyKey === `claim-${hr.id}`
                             ? 'Claiming…'
                             : 'Claim'}
+                        </button>
+                      )}
+
+                      {selectedSession.status === 'active' && (
+                        <button
+                          type="button"
+                          className="btn-text"
+                          onClick={() => {
+                            setHelpNoteError(null)
+                            setNoteComposerHelpId((prev) =>
+                              prev === hr.id ? null : hr.id,
+                            )
+                          }}
+                        >
+                          <IconSend size={13} />
+                          <span>
+                            {composerOpen
+                              ? 'Close note'
+                              : 'Send assistance note'}
+                          </span>
                         </button>
                       )}
 
@@ -2066,6 +2432,8 @@ export function InstructorDashboard({
           permissionState={boundaryPermissionState}
           activeSnapshot={inspectedSnapshot}
           nowMs={effectiveNowMs}
+          onSendAssistanceNote={handleSendAssistanceNote}
+          isSendingNote={busyKey === 'send-note'}
           onCloseSnapshot={() => {
             if (resolvedInspectedGrantId) {
               setDismissedGrantId(resolvedInspectedGrantId)
