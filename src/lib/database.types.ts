@@ -32,9 +32,11 @@ export type PermissionDecision = 'approve' | 'deny'
 export type AuditAction =
   | 'session.created'
   | 'session.joined'
+  | 'session.meet_link_updated'
   | 'progress.updated'
   | 'help.requested'
   | 'help.resolved'
+  | 'assistance.note_sent'
   | 'permission.requested'
   | 'permission.approved'
   | 'permission.denied'
@@ -67,6 +69,7 @@ export interface SessionRow {
   title: string
   description: string
   join_code_hash: string
+  meet_url: string | null
   status: SessionStatus
   created_at: string
   expires_at: string
@@ -81,6 +84,7 @@ export interface SessionInsert {
   title: string
   description?: string
   join_code_hash: string
+  meet_url?: string | null
   status?: SessionStatus
   created_at?: string
   expires_at: string
@@ -89,6 +93,7 @@ export interface SessionInsert {
 export interface SessionUpdate {
   title?: string
   description?: string
+  meet_url?: string | null
   status?: SessionStatus
   expires_at?: string
 }
@@ -106,6 +111,7 @@ export interface TaskRow {
   session_id: string
   title: string
   instructions: string
+  check_command: string
   sort_order: number
   created_at: string
 }
@@ -115,6 +121,7 @@ export interface TaskInsert {
   session_id: string
   title: string
   instructions?: string
+  check_command?: string
   sort_order?: number
   created_at?: string
 }
@@ -122,6 +129,7 @@ export interface TaskInsert {
 export interface TaskUpdate {
   title?: string
   instructions?: string
+  check_command?: string
   sort_order?: number
 }
 
@@ -215,6 +223,51 @@ export interface AuditLogRow {
   created_at: string
 }
 
+export interface PracticeTerminalLogRow {
+  id: string
+  session_id: string
+  participant_id: string
+  task_id: string | null
+  cwd: string
+  command: string
+  output: string
+  exit_code: number
+  auto_checked_task_id: string | null
+  created_at: string
+}
+
+export interface PracticeTerminalLogInsert {
+  id?: string
+  session_id: string
+  participant_id?: string
+  task_id?: string | null
+  cwd?: string
+  command: string
+  output?: string
+  exit_code?: number
+  auto_checked_task_id?: string | null
+  created_at?: string
+}
+
+export interface AssistanceNoteRow {
+  id: string
+  session_id: string
+  participant_id: string
+  instructor_id: string
+  task_id: string | null
+  help_request_id: string | null
+  body: string
+  created_at: string
+}
+
+export interface HelpQueuePositionRow {
+  help_request_id: string | null
+  queue_position: number
+  total_waiting: number
+  status: HelpRequestStatus
+  is_mine: boolean
+}
+
 export interface CreateSessionRpcRow {
   id: string
   instructor_id: string
@@ -270,6 +323,7 @@ export type BridgeLabDatabase = {
           title: string
           description: string
           join_code_hash: string
+          meet_url: string | null
           status: SessionStatus
           created_at: string
           expires_at: string
@@ -280,6 +334,7 @@ export type BridgeLabDatabase = {
           title: string
           description?: string
           join_code_hash: string
+          meet_url?: string | null
           status?: SessionStatus
           created_at?: string
           expires_at: string
@@ -287,6 +342,7 @@ export type BridgeLabDatabase = {
         Update: {
           title?: string
           description?: string
+          meet_url?: string | null
           status?: SessionStatus
           expires_at?: string
         }
@@ -326,6 +382,7 @@ export type BridgeLabDatabase = {
           session_id: string
           title: string
           instructions: string
+          check_command: string
           sort_order: number
           created_at: string
         }
@@ -334,12 +391,14 @@ export type BridgeLabDatabase = {
           session_id: string
           title: string
           instructions?: string
+          check_command?: string
           sort_order?: number
           created_at?: string
         }
         Update: {
           title?: string
           instructions?: string
+          check_command?: string
           sort_order?: number
         }
         Relationships: [
@@ -485,6 +544,65 @@ export type BridgeLabDatabase = {
           },
         ]
       }
+      practice_terminal_logs: {
+        Row: {
+          id: string
+          session_id: string
+          participant_id: string
+          task_id: string | null
+          cwd: string
+          command: string
+          output: string
+          exit_code: number
+          auto_checked_task_id: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          session_id: string
+          participant_id?: string
+          task_id?: string | null
+          cwd?: string
+          command: string
+          output?: string
+          exit_code?: number
+          auto_checked_task_id?: string | null
+          created_at?: string
+        }
+        Update: never
+        Relationships: [
+          {
+            foreignKeyName: 'practice_terminal_logs_session_id_fkey'
+            columns: ['session_id']
+            isOneToOne: false
+            referencedRelation: 'sessions'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      assistance_notes: {
+        Row: {
+          id: string
+          session_id: string
+          participant_id: string
+          instructor_id: string
+          task_id: string | null
+          help_request_id: string | null
+          body: string
+          created_at: string
+        }
+        Insert: never
+        Update: never
+        Relationships: [
+          {
+            foreignKeyName: 'assistance_notes_session_id_fkey'
+            columns: ['session_id']
+            isOneToOne: false
+            referencedRelation: 'sessions'
+            referencedColumns: ['id']
+          },
+        ]
+      }
     }
     Views: Record<string, never>
     Functions: {
@@ -548,6 +666,37 @@ export type BridgeLabDatabase = {
           status: HelpRequestStatus
           created_at: string
           resolved_at: string | null
+        }
+      }
+      get_session_help_queue_positions: {
+        Args: {
+          p_session_id: string
+        }
+        Returns: {
+          help_request_id: string | null
+          queue_position: number
+          total_waiting: number
+          status: HelpRequestStatus
+          is_mine: boolean
+        }[]
+      }
+      send_assistance_note: {
+        Args: {
+          p_session_id: string
+          p_participant_id: string
+          p_body: string
+          p_task_id?: string | null
+          p_help_request_id?: string | null
+        }
+        Returns: {
+          id: string
+          session_id: string
+          participant_id: string
+          instructor_id: string
+          task_id: string | null
+          help_request_id: string | null
+          body: string
+          created_at: string
         }
       }
       request_permission: {

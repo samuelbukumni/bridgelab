@@ -31,8 +31,10 @@ export type {
   SessionStatus,
 }
 
+import { validateAndNormalizeMeetUrl } from './meet'
+
 const PUBLIC_SESSION_COLUMNS =
-  'id, instructor_id, title, description, status, created_at, expires_at' as const
+  'id, instructor_id, title, description, meet_url, status, created_at, expires_at' as const
 
 export async function getOwnProfile(): Promise<DataResult<ProfileRow | null>> {
   const client = getPostgrestClient()
@@ -221,6 +223,7 @@ export async function listSessionMembers(
 export async function createSession(params: {
   title: string
   description?: string
+  meetUrl?: string | null
 }): Promise<DataResult<CreateSessionRpcRow>> {
   const client = getPostgrestClient()
   if (!client) {
@@ -230,6 +233,11 @@ export async function createSession(params: {
   const title = params.title.trim()
   if (!title) {
     return errorResult(new Error('Session title is required.'), 'INVALID_INPUT')
+  }
+
+  const meetValidation = validateAndNormalizeMeetUrl(params.meetUrl)
+  if (!meetValidation.ok) {
+    return errorResult(new Error(meetValidation.error), 'INVALID_INPUT')
   }
 
   const { data, error } = await client.rpc('create_session', {
@@ -249,6 +257,14 @@ export async function createSession(params: {
     )
   }
 
+  if (meetValidation.url) {
+    // Persist the validated optional Google Meet link via instructor-only RLS update.
+    await client
+      .from('sessions')
+      .update({ meet_url: meetValidation.url })
+      .eq('id', row.id)
+  }
+
   return okResult(row)
 }
 
@@ -260,6 +276,7 @@ export async function updateSession(
   patch: {
     title?: string
     description?: string
+    meet_url?: string | null
     status?: SessionStatus
     expires_at?: string
   },
@@ -269,9 +286,18 @@ export async function updateSession(
     return notConnectedResult('Session update')
   }
 
+  const normalizedPatch = { ...patch }
+  if (patch.meet_url !== undefined) {
+    const meetValidation = validateAndNormalizeMeetUrl(patch.meet_url)
+    if (!meetValidation.ok) {
+      return errorResult(new Error(meetValidation.error), 'INVALID_INPUT')
+    }
+    normalizedPatch.meet_url = meetValidation.url
+  }
+
   const { data, error } = await client
     .from('sessions')
-    .update(patch)
+    .update(normalizedPatch)
     .eq('id', sessionId)
     .select(PUBLIC_SESSION_COLUMNS)
     .single()

@@ -265,6 +265,25 @@ const KNOWN_RPC_FRIENDLY_MESSAGES: readonly {
     friendly: 'You are not a member of this session. Rejoin with a valid join code and try again.',
   },
   {
+    match: /sessions_meet_url_valid|meet link/i,
+    friendly:
+      'Enter a valid Google Meet link starting with https://meet.google.com/ and try again.',
+  },
+  {
+    match: /assistance note must be/i,
+    friendly: 'Write a short assistance note before sending.',
+  },
+  {
+    match: /only the session instructor can send assistance notes/i,
+    friendly:
+      'Only the host of this session can send assistance notes to participants.',
+  },
+  {
+    match: /help request does not belong to this participant/i,
+    friendly:
+      'That help request no longer matches this participant. Refresh the queue and try again.',
+  },
+  {
     match: /authentication required/i,
     friendly: 'Your session expired. Sign in again and retry.',
   },
