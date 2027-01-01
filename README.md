@@ -6,7 +6,7 @@ BridgeLab is an open-source collaborative technical learning platform built for 
 
 **Live app:** <https://bridgelab.amplify.app> (hosted on AWS Amplify Gen 3, kept at $0 on the free plan)
 
-> **Scope & Branch Note (Updated Dec 31, 2026):** This README reflects what is implemented and verified on `main` (PRs #1–#11 merged, including the matte charcoal + electric lime UI and `DESIGN.md`, auth sign-in fixes and password visibility toggles, post-merge verification hardening, and accessible motion polish). **PR #12 (`feat/meet-practice-terminal`) is still open, unmerged, and not live on `main`**; its features and migration are not presented as shipped here.
+> **Scope & Branch Note (Updated Jan 1, 2027):** This README reflects what is implemented on `main` (PRs #1–#11 merged, plus the Google Meet link, simulated practice terminal, help queue ordering, and assistance notes merged via PR #14 as `6e596b4`, superseding PR #12). The accompanying migration is committed on `main`; it was not manually applied during the merge, and live deployment/migration verification remains a separate checklist item.
 
 ---
 
@@ -190,9 +190,9 @@ bridgelab/
 - **Free-plan backend idle pause:** Amplify Gen 3 free-plan backends pause automatically after **7 idle days** and do not auto-wake during judging; periodic keep-awake/resume activity (at least every 5 days) is required while judges evaluate the live URL.
 - **Open-source license file pending:** MIT licensing is intended, and a `LICENSE` file has not been added to the repository yet.
 
-### Roadmap & Unmerged Exploration
+### Roadmap & Merged Exploration
 - **Hosted participant terminal/workspace (stepped down for the hackathon):** Provisioning real per-participant hosted Linux containers/terminals was intentionally stepped down for the AWS Amplify Your Ideas hackathon due to infrastructure cost and the **$0 AWS Amplify** constraint. Core session, task, help, and consent flows are isolated behind `src/workspace/` (`WorkspaceProviderAdapter`) so real hosted runtimes can be integrated post-hackathon without refactoring the platform.
-- **Open, unmerged PR #12 (`feat/meet-practice-terminal` — NOT live on `main`):** Explores adding a Google Meet link button, a **browser-only simulated practice terminal** (explicitly labeled `Simulated · Not a real shell`, not a real shell or remote execution environment) with task auto-check, FIFO help queue ordering, and instructor assistance notes. It also includes a database migration (`20261231080000_add_meet_link_practice_terminal_and_assistance_notes.sql`) that has **not been applied**. Whether to merge PR #12 or keep it post-hackathon is an open owner decision tracked in [`docs/submission-checklist.md`](docs/submission-checklist.md).
+- **Merged via PR #14 (superseding PR #12):** Google Meet link button, a **browser-only simulated practice terminal** (explicitly labeled `Simulated · Not a real shell`, not a real shell or remote execution environment) with task auto-check, FIFO help queue ordering, and instructor assistance notes. The database migration (`20261231080000_add_meet_link_practice_terminal_and_assistance_notes.sql`) is committed on `main`; it was not manually applied during the merge, so live deployment and migration status must still be verified before describing these flows as live.
 
 ---
 

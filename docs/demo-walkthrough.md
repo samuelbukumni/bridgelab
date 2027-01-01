@@ -4,7 +4,7 @@ This step-by-step script walks through BridgeLab's real, implemented features on
 
 **Scope note:** Every step below uses only flows that exist on `main`. BridgeLab does **not** include remote desktop streaming, a real embedded terminal, live co-editing, or remote code execution; approved permissions open a timed (15-minute), read-only view of the participant's task statuses, saved notes, and help messages.
 
-**Branch status (Updated Dec 31, 2026):** PRs #6–#11 are merged on `main` (matte charcoal + electric lime sidebar dashboard, auth error mapping and show/hide password toggles, post-merge verification fixes, and accessible motion polish). Only **PR #12 (`feat/meet-practice-terminal`)** remains open and unmerged, and none of its features are included in this `main` walkthrough.
+**Branch status (Updated Jan 1, 2027):** PRs #6–#11 are merged on `main`, and the Google Meet link, simulated practice terminal, help queue ordering, and assistance notes from PR #12 were merged via PR #14 (`6e596b4`) after resolving conflicts with the motion polish pass. Live deployment and migration verification are still required before testing those newer flows on the live URL.
 
 ---
 
@@ -163,6 +163,6 @@ This step-by-step script walks through BridgeLab's real, implemented features on
 
 ---
 
-## Unmerged PRs (Not on `main`)
+## Newly Merged Flows (Verify Deployment First)
 
-- **PR #12 (`feat/meet-practice-terminal` — OPEN, NOT merged, NOT deployed):** Adds a Google Meet session link button, a **browser-only simulated practice terminal** (clearly labeled `Simulated · Not a real shell` — not a real shell or remote execution environment) with task auto-check, FIFO help queue ordering (`#1`, `#2`), and instructor assistance notes, plus an unapplied migration (`migrations/20261231080000_add_meet_link_practice_terminal_and_assistance_notes.sql`). Do **not** test or describe these flows as live unless PR #12 is merged, migrated, and deployed.
+- **PR #14 (merged, superseding PR #12):** Adds a Google Meet session link button, a **browser-only simulated practice terminal** (clearly labeled `Simulated · Not a real shell` — not a real shell or remote execution environment) with task auto-check, FIFO help queue ordering (`#1`, `#2`), and instructor assistance notes, plus migration `migrations/20261231080000_add_meet_link_practice_terminal_and_assistance_notes.sql`. The migration was not manually applied during the merge; verify the normal Amplify deployment applied it before testing or describing these flows as live.

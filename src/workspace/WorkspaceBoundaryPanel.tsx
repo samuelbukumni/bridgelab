@@ -1,8 +1,17 @@
-import { IconChevronDown, IconClock, IconShield } from '../components/Icons'
+import { useMemo, useState, type FormEvent } from 'react'
+import {
+  IconCheck,
+  IconChevronDown,
+  IconClock,
+  IconSend,
+  IconShield,
+  IconTerminal,
+} from '../components/Icons'
 import { StatusBadge, type BadgeTone } from '../components/StatusBadge'
 import { formatClockTime, formatCountdown, shortId } from '../lib/format'
 import { isPermissionGrantCurrentlyActive } from '../lib/permissions'
 import { useWorkspaceProvider } from './context'
+import { formatPromptCwd } from './practiceShell'
 import type {
   WorkspaceAssistanceSnapshot,
   WorkspacePermissionState,
@@ -15,6 +24,12 @@ interface WorkspaceBoundaryPanelProps {
   activeSnapshot?: WorkspaceAssistanceSnapshot | null
   nowMs?: number
   onCloseSnapshot?: () => void
+  onSendAssistanceNote?: (params: {
+    participantId: string
+    body: string
+    taskId?: string | null
+  }) => Promise<boolean>
+  isSendingNote?: boolean
 }
 
 function progressTone(status: string): BadgeTone {
@@ -66,15 +81,52 @@ export function WorkspaceBoundaryPanel({
   activeSnapshot = null,
   nowMs,
   onCloseSnapshot,
+  onSendAssistanceNote,
+  isSendingNote = false,
 }: WorkspaceBoundaryPanelProps) {
   const provider = useWorkspaceProvider()
   const resolvedPermissionState =
     permissionState ?? provider.getPermissionStatus()
 
+  const [noteBody, setNoteBody] = useState('')
+  const [noteTaskId, setNoteTaskId] = useState('')
+  const [noteError, setNoteError] = useState<string | null>(null)
+
   const snapshotActive =
     activeSnapshot !== null &&
     nowMs !== undefined &&
     isPermissionGrantCurrentlyActive(activeSnapshot.grant, nowMs)
+
+  const taskTitleById = useMemo(() => {
+    const map: Record<string, string> = {}
+    for (const task of activeSnapshot?.tasks ?? []) {
+      map[task.id] = task.title
+    }
+    return map
+  }, [activeSnapshot?.tasks])
+
+  const handleNoteSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!activeSnapshot || !onSendAssistanceNote) return
+    setNoteError(null)
+
+    const trimmed = noteBody.trim()
+    if (!trimmed) {
+      setNoteError('Write a helpful tip or next step before sending.')
+      return
+    }
+
+    const ok = await onSendAssistanceNote({
+      participantId: activeSnapshot.participantId,
+      body: trimmed,
+      taskId: noteTaskId || null,
+    })
+
+    if (ok) {
+      setNoteBody('')
+      setNoteTaskId('')
+    }
+  }
 
   return (
     <div className="stack">
@@ -122,8 +174,8 @@ export function WorkspaceBoundaryPanel({
           {!snapshotActive ? (
             <div className="callout callout--warning" role="status">
               This permission grant has expired or been revoked. Request a new
-              read-only grant from the participant to inspect their progress
-              again.
+              read-only grant from the participant to inspect their progress or
+              practice terminal log again.
             </div>
           ) : (
             <>
@@ -186,6 +238,195 @@ export function WorkspaceBoundaryPanel({
                 </div>
               )}
 
+              {/* Live read-only Practice Terminal Log (polling every 4s while grant is active) */}
+              <div
+                className="stack stack--sm"
+                id="instructor-practice-terminal-log"
+              >
+                <div className="subpanel-head-row">
+                  <div className="subpanel-title-with-icon">
+                    <IconTerminal size={15} />
+                    <h3 className="subpanel-heading">
+                      Practice terminal log ({activeSnapshot.terminalLogs.length})
+                    </h3>
+                  </div>
+                  <StatusBadge tone="neutral">
+                    Simulated · Read-only · 4s polling
+                  </StatusBadge>
+                </div>
+                <p className="muted-copy">
+                  Live read-only feed of the learner&apos;s simulated practice
+                  terminal (not a real remote shell or remote control). Stops
+                  immediately if access is revoked or expires.
+                </p>
+
+                {activeSnapshot.terminalLogs.length === 0 ? (
+                  <div className="practice-log-empty">
+                    No simulated practice terminal commands recorded yet for
+                    this learner.
+                  </div>
+                ) : (
+                  <div
+                    className="practice-terminal__screen practice-terminal__screen--readonly"
+                    role="log"
+                    aria-label="Participant simulated practice terminal log"
+                  >
+                    {activeSnapshot.terminalLogs.map((entry) => (
+                      <div key={entry.id} className="practice-terminal__entry">
+                        <div className="practice-terminal__cmd-row mono-text">
+                          <span className="practice-terminal__prompt">
+                            learner@practice:{formatPromptCwd(entry.cwd)}$
+                          </span>
+                          <span className="practice-terminal__cmd">
+                            {entry.command}
+                          </span>
+                          <span className="practice-terminal__time">
+                            {formatClockTime(entry.created_at)}
+                          </span>
+                        </div>
+                        {entry.output && (
+                          <pre
+                            className={
+                              entry.exit_code !== 0
+                                ? 'practice-terminal__output practice-terminal__output--error'
+                                : 'practice-terminal__output'
+                            }
+                          >
+                            {entry.output}
+                          </pre>
+                        )}
+                        {entry.auto_checked_task_id && (
+                          <div className="practice-terminal__autocheck mono-text">
+                            <IconCheck size={13} />
+                            <span>
+                              Auto-checked:{' '}
+                              {taskTitleById[entry.auto_checked_task_id] ??
+                                shortId(entry.auto_checked_task_id)}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Instructor Assistance Notes composer (delivered to participant workspace) */}
+              {onSendAssistanceNote && (
+                <div
+                  className="stack stack--sm assistance-note-box"
+                  id="instructor-assistance-note-panel"
+                >
+                  <div className="subpanel-head-row">
+                    <h3 className="subpanel-heading">
+                      Assistance notes ({activeSnapshot.assistanceNotes.length})
+                    </h3>
+                    <span className="muted-copy">
+                      Appears in the participant&apos;s workspace
+                    </span>
+                  </div>
+
+                  <form
+                    className="stack stack--sm"
+                    onSubmit={handleNoteSubmit}
+                    noValidate
+                  >
+                    {activeSnapshot.tasks.length > 0 && (
+                      <div className="field">
+                        <label htmlFor="snapshot-note-task-select">
+                          <span>Related step</span>
+                          <span className="field__optional">Optional</span>
+                        </label>
+                        <select
+                          id="snapshot-note-task-select"
+                          className="select"
+                          value={noteTaskId}
+                          onChange={(e) => setNoteTaskId(e.target.value)}
+                          disabled={isSendingNote}
+                        >
+                          <option value="">General guidance</option>
+                          {activeSnapshot.tasks.map((task, idx) => (
+                            <option key={task.id} value={task.id}>
+                              Step {idx + 1}: {task.title}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div className="field">
+                      <label htmlFor="snapshot-assistance-note-input">
+                        Send guidance to{' '}
+                        {activeSnapshot.participantName ?? 'participant'}
+                      </label>
+                      <textarea
+                        id="snapshot-assistance-note-input"
+                        className={
+                          noteError ? 'textarea input--error' : 'textarea'
+                        }
+                        placeholder="Share a command hint, explanation, or next step…"
+                        value={noteBody}
+                        onChange={(e) => {
+                          setNoteBody(e.target.value)
+                          if (noteError) setNoteError(null)
+                        }}
+                        aria-invalid={Boolean(noteError)}
+                        aria-describedby={
+                          noteError ? 'snapshot-note-error' : undefined
+                        }
+                        maxLength={2000}
+                        disabled={isSendingNote}
+                      />
+                      {noteError && (
+                        <p
+                          id="snapshot-note-error"
+                          className="field__error"
+                          role="alert"
+                        >
+                          {noteError}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <button
+                        type="submit"
+                        id="snapshot-send-note-btn"
+                        className="btn btn--subtle btn--sm"
+                        disabled={isSendingNote}
+                      >
+                        <IconSend size={14} />
+                        {isSendingNote ? 'Sending note…' : 'Send assistance note'}
+                      </button>
+                    </div>
+                  </form>
+
+                  {activeSnapshot.assistanceNotes.length > 0 && (
+                    <div className="stack stack--xs">
+                      {activeSnapshot.assistanceNotes.map((note) => (
+                        <div key={note.id} className="row-item">
+                          <div className="row-item__top">
+                            <div className="cell-actions">
+                              <StatusBadge tone="info">Sent note</StatusBadge>
+                              {note.task_id && (
+                                <StatusBadge tone="neutral">
+                                  {taskTitleById[note.task_id] ??
+                                    shortId(note.task_id)}
+                                </StatusBadge>
+                              )}
+                            </div>
+                            <span className="timestamp-text mono-text">
+                              {formatClockTime(note.created_at)}
+                            </span>
+                          </div>
+                          <p className="row-item__body">{note.body}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {activeSnapshot.helpRequests.length > 0 && (
                 <div className="stack stack--sm">
                   <h3 className="subpanel-heading">
@@ -234,17 +475,17 @@ export function WorkspaceBoundaryPanel({
         <div className="disclosure-card__body">
           <p className="panel__description">
             {role === 'instructor'
-              ? 'Approved grants share a timed, read-only view of the participant’s task progress, notes, and help messages. Live remote desktop, terminal, and code execution runtimes are not yet connected.'
-              : 'Approving a request grants your instructor a timed 15-minute read-only assistance view of your task statuses, notes, and help messages. Access expires automatically after 15 minutes and can be revoked anytime. Live remote desktop and terminal runtimes are not yet connected.'}
+              ? 'Approved grants share a timed, read-only view of the participant’s task progress, notes, help messages, and simulated practice terminal log via polling. Real remote desktop, real remote shell, and code execution runtimes are not yet connected.'
+              : 'Instructors can only inspect your task progress, notes, and simulated practice terminal log after you approve a request. Access expires automatically after 15 minutes and can be revoked anytime. Real remote desktop and remote shell runtimes are not yet connected.'}
           </p>
           <div className="capability-row">
             <StatusBadge tone={provider.connected ? 'ready' : 'unconnected'} dot>
               {provider.connected
-                ? 'Read-only progress snapshots connected'
+                ? 'Read-only snapshots & simulated practice log connected'
                 : 'Workspace not yet connected'}
             </StatusBadge>
             <StatusBadge tone="neutral">
-              External runtime: not yet connected
+              Real remote desktop / remote shell: not yet connected
             </StatusBadge>
           </div>
         </div>

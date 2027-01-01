@@ -5,19 +5,20 @@
 - **Live URL:** <https://bridgelab.amplify.app>
 - **Repository:** <https://github.com/samuelbukumni/bridgelab>
 - **Budget / Platform constraint:** AWS Amplify Gen 3, keep at **$0** (free plan)
-- **Baseline verified:** `main` at commit `80862e8` (as of December 31, 2026 — PRs #1–#11 merged)
+- **Baseline verified:** `main` at commit `6e596b4` (as of January 1, 2027 — PRs #1–#11 merged, plus PR #14 superseding PR #12)
 
 > **Verification Rule:** Items are marked `[x]` **only** when directly proven by committed files and git history on `main`. Anything requiring an owner decision, external tooling, live deployment/runtime verification, or unmerged PR action remains `[ ]` pending. Items requiring the repo owner's explicit call are tagged **`[OWNER DECISION]`**.
 
 ---
 
-## 1. Completed & Proven on `main` (PRs #1–#11 Merged)
+## 1. Completed & Proven on `main` (PRs #1–#11 and #14 Merged)
 
 - [x] **AWS Amplify Gen 3 project configuration committed** — [`amplify.jsonc`](../amplify.jsonc) defines `bridgelab`, SPA fallback (`/index.html`), build command (`npm ci`, `npm run build` → `dist`), and managed email/password Better Auth (`backend.auth.emailAndPassword.enabled: true`).
-- [x] **PostgreSQL schema, RLS policies, and RPCs committed** — [`migrations/`](../migrations/) contains all three migrations on `main`:
+- [x] **PostgreSQL schema, RLS policies, and RPCs committed** — [`migrations/`](../migrations/) contains four migrations on `main`:
   - `20261228063000_create_bridgelab_tables_and_rls.sql` (8 `public` tables, `private` RLS helper functions, deny-by-default RLS, zero `anon` privileges, zero `USING (true)` policies)
   - `20261228063100_create_bridgelab_rpcs.sql` (8 `SECURITY DEFINER` RPCs with `SET search_path = ''` and SHA-256 join-code hashing)
   - `20261228080000_fix_upsert_grants_profiles_rls_and_progress_audit.sql` (PostgREST upsert grants, session-scoped profile visibility, and `progress.updated` audit trigger)
+  - `20261231080000_add_meet_link_practice_terminal_and_assistance_notes.sql` (Meet link, simulated practice terminal logs, help queue order RPC, and assistance notes; committed on `main`, not manually applied during the merge)
 - [x] **Isolated Amplify Gen 3 auth and PostgREST data boundaries** — [`src/lib/auth.ts`](../src/lib/auth.ts) isolates `@aws-amplifygen3/auth-js` and [`src/lib/postgrest.ts`](../src/lib/postgrest.ts) isolates `@aws-amplifygen3/postgrest-js` with bearer JWT + `apikey` headers and typed domain modules (`sessions.ts`, `tasks.ts`, `help.ts`, `permissions.ts`).
 - [x] **Matte Charcoal + Electric Lime UI & `DESIGN.md` merged (PRs #6 & #7)** — [`DESIGN.md`](../DESIGN.md), [`docs/design-reference-lime.jpg`](design-reference-lime.jpg), `@fontsource-variable/inter`, persistent desktop sidebar, and 375px mobile navigation across landing, auth, Instructor, and Participant dashboards.
 - [x] **Auth sign-in UX fixes & password visibility toggles merged (PR #8)** — Normalized Better Auth error mapping (`UPPER_SNAKE_CASE` + lowercase), plain-language callouts with inline **Create account** / **Sign in** links, hardened session-store sync + 20s timeout, and accessible show/hide password toggles on `/sign-in` and `/sign-up`.
@@ -31,16 +32,11 @@
 
 ## 2. Dated Action Plan: Dec 31, 2026 → Jan 15, 2027 (11:59 PM PT)
 
-### Phase A — Dec 31, 2026 to Jan 3, 2027: PR #12 Verdict, Migration Decision & Repo Hygiene
+### Phase A — Dec 31, 2026 to Jan 3, 2027: Deployment Verification & Repo Hygiene
 
 - [ ] **Merge this docs refresh PR (`docs/submission-refresh-2026-12-31` → `main`)** so public repo documentation matches `main` after the Dec 30–31 merges.
-- [ ] **`[OWNER DECISION]` Decide fate of open PR #12 (`feat/meet-practice-terminal`) and its unapplied migration:**
-  - *Option 1 — Keep PR #12 unmerged / post-hackathon:* Ship the lean 3-migration MVP already on `main` (lowest migration and deployment risk).
-  - *Option 2 — Merge PR #12 for the hackathon:* Includes Google Meet link button, **simulated browser-only practice terminal** (`Simulated · Not a real shell` — explicitly not a real shell), FIFO help queue ordering, and instructor assistance notes. If chosen:
-    1. Apply and verify `migrations/20261231080000_add_meet_link_practice_terminal_and_assistance_notes.sql` against a local or preview Amplify Gen 3 PostgreSQL instance.
-    2. Run `aws amplifygen3 db lint --schema public,private --fail-on error` and verify RLS on `practice_terminal_logs` and `assistance_notes`.
-    3. Update `README.md` and `docs/demo-walkthrough.md` after merge so every feature and simulated-terminal disclosure stays 100% accurate.
-    4. Approve and verify the production deployment to <https://bridgelab.amplify.app>.
+- [x] **Merge the Meet/practice-terminal work:** PR #12 was superseded by PR #14 after resolving conflicts with `main` motion polish, and PR #14 merged as `6e596b4`. PR #12 was closed as superseded; its branch is retained.
+- [ ] **Verify deployment and migration status:** Confirm the normal Amplify deployment from `main` applied `migrations/20261231080000_add_meet_link_practice_terminal_and_assistance_notes.sql`, run `aws amplifygen3 db lint --schema public,private --fail-on error`, and verify RLS on `practice_terminal_logs` and `assistance_notes` before describing the new flows as live.
 - [ ] **`[OWNER DECISION]` Add an MIT `LICENSE` file at repository root** (currently absent; `README.md` notes it as pending).
 - [ ] **`[OWNER DECISION]` Decide on optional defense-in-depth hardening from [`docs/verification-2026-12-30.md`](verification-2026-12-30.md) Section 4** (column-level `SELECT` excluding `join_code_hash`, revoking direct DML on `permission_grants`, moving `claimHelpRequest` to an audited RPC) — implement in a small migration PR now or defer post-hackathon.
 
@@ -48,7 +44,7 @@
 
 - [ ] **Complete one successful official AWS Agent Toolkit Amplify skill install:** Run `aws agent-toolkit add-skill --skill-name aws-amplify` on a machine with a supported AI coding agent (e.g., Kiro, Claude Code, or Cursor) and append the successful command output to [`docs/agent-toolkit-proof.txt`](agent-toolkit-proof.txt) (replacing the current failed-attempt TODO).
 - [ ] **Run `aws amplifygen3 db lint` and negative RLS/auth tests:** Execute `aws amplifygen3 db lint --schema public,private --fail-on error` and run the negative test cases in [`docs/verification-2026-12-30.md`](verification-2026-12-30.md) Section 5 against a local (`aws amplifygen3 local run`) or preview backend (never run destructive/negative probes against production), and update the stale PR #2 status banner in [`docs/schema.md`](schema.md) to reflect all applied migrations.
-- [ ] **Run live end-to-end demo verification on <https://bridgelab.amplify.app> with test accounts:** After final code/PR #12 freeze and approved deploy, run the full [`docs/demo-walkthrough.md`](demo-walkthrough.md) flow in two isolated browser windows (Instructor + Participant test accounts; never commit credentials or real user data):
+- [ ] **Run live end-to-end demo verification on <https://bridgelab.amplify.app> with test accounts:** After final code freeze and verified deploy, run the full [`docs/demo-walkthrough.md`](demo-walkthrough.md) flow in two isolated browser windows (Instructor + Participant test accounts; never commit credentials or real user data):
   - Sign-up, sign-in, show/hide password toggles, and plain-language auth error callouts (wrong password / duplicate email)
   - Session creation + one-time `XXXX-XXXX` join code copy + participant join
   - Task publishing + participant ring-to-checkbox completion + note save + presence heartbeat (`Active`)
