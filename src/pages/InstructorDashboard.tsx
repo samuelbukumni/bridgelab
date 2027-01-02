@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { lazy, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   IconCalendar,
   IconChatBubble,
@@ -20,6 +20,10 @@ import { SessionMeetCard } from '../components/SessionMeetCard'
 import { IconSwap } from '../components/IconSwap'
 import { OdometerCount } from '../components/OdometerCount'
 import { StatusBadge, type BadgeTone } from '../components/StatusBadge'
+import {
+  LazyChunkBoundary,
+  PanelLoadingFallback,
+} from '../components/SurfaceLoadingFallback'
 import { getRowStaggerStyle } from '../lib/motion'
 import type {
   AssistanceNoteRow,
@@ -81,8 +85,13 @@ import type {
   WorkspaceAssistanceSnapshot,
   WorkspacePermissionState,
 } from '../workspace/types'
-import { WorkspaceBoundaryPanel } from '../workspace/WorkspaceBoundaryPanel'
 import type { AppNavSection, DashboardNavBadges } from './ProtectedAppShell'
+
+const WorkspaceBoundaryPanel = lazy(() =>
+  import('../workspace/WorkspaceBoundaryPanel').then((m) => ({
+    default: m.WorkspaceBoundaryPanel,
+  })),
+)
 
 interface InstructorDashboardProps {
   currentUserId: string
@@ -2427,20 +2436,32 @@ export function InstructorDashboard({
 
       {/* Workspace Boundary Panel (shows active read-only snapshot whenever inspecting, plus honest disclosure on Audit) */}
       {(inspectedSnapshot || activeSection === 'audit') && (
-        <WorkspaceBoundaryPanel
-          role="instructor"
-          permissionState={boundaryPermissionState}
-          activeSnapshot={inspectedSnapshot}
-          nowMs={effectiveNowMs}
-          onSendAssistanceNote={handleSendAssistanceNote}
-          isSendingNote={busyKey === 'send-note'}
-          onCloseSnapshot={() => {
-            if (resolvedInspectedGrantId) {
-              setDismissedGrantId(resolvedInspectedGrantId)
-            }
-            setInspectedGrant(null)
-          }}
-        />
+        <LazyChunkBoundary
+          variant="panel"
+          surfaceName="workspace view"
+          resetKey={resolvedInspectedGrantId ?? activeSection}
+          fallback={
+            <PanelLoadingFallback
+              title="Loading workspace view…"
+              description="Preparing the read-only workspace assistance panel."
+            />
+          }
+        >
+          <WorkspaceBoundaryPanel
+            role="instructor"
+            permissionState={boundaryPermissionState}
+            activeSnapshot={inspectedSnapshot}
+            nowMs={effectiveNowMs}
+            onSendAssistanceNote={handleSendAssistanceNote}
+            isSendingNote={busyKey === 'send-note'}
+            onCloseSnapshot={() => {
+              if (resolvedInspectedGrantId) {
+                setDismissedGrantId(resolvedInspectedGrantId)
+              }
+              setInspectedGrant(null)
+            }}
+          />
+        </LazyChunkBoundary>
       )}
     </div>
   )
