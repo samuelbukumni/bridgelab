@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { lazy, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   IconCalendar,
   IconChatBubble,
@@ -13,6 +13,10 @@ import {
 import { SessionMeetCard } from '../components/SessionMeetCard'
 import { OdometerCount } from '../components/OdometerCount'
 import { StatusBadge, type BadgeTone } from '../components/StatusBadge'
+import {
+  LazyChunkBoundary,
+  PanelLoadingFallback,
+} from '../components/SurfaceLoadingFallback'
 import { TaskCompletionRing } from '../components/TaskCompletionRing'
 import { getRowStaggerStyle } from '../lib/motion'
 import type {
@@ -61,10 +65,19 @@ import {
   resolveTaskAutoCheckRule,
   type TaskAutoCheckRule,
 } from '../workspace/practiceAutoCheck'
-import { PracticeTerminalPanel } from '../workspace/PracticeTerminalPanel'
 import type { WorkspacePermissionState } from '../workspace/types'
-import { WorkspaceBoundaryPanel } from '../workspace/WorkspaceBoundaryPanel'
 import type { AppNavSection, DashboardNavBadges } from './ProtectedAppShell'
+
+const PracticeTerminalPanel = lazy(() =>
+  import('../workspace/PracticeTerminalPanel').then((m) => ({
+    default: m.PracticeTerminalPanel,
+  })),
+)
+const WorkspaceBoundaryPanel = lazy(() =>
+  import('../workspace/WorkspaceBoundaryPanel').then((m) => ({
+    default: m.WorkspaceBoundaryPanel,
+  })),
+)
 
 interface ParticipantDashboardProps {
   currentUserId: string
@@ -1555,23 +1568,35 @@ export function ParticipantDashboard({
               )}
 
               {/* Simulated Practice Terminal inside the Participant Workspace */}
-              <PracticeTerminalPanel
-                key={selectedSession.id}
-                sessionId={selectedSession.id}
-                participantId={currentUserId}
-                sessionActive={selectedSession.status === 'active'}
-                tasks={tasks}
-                activeTask={activeTask}
-                completedTaskIds={completedTaskIds}
-                hasActivePermissionGrant={activeApprovedGrants.length > 0}
-                persistedLogs={terminalLogs}
-                onTaskAutoChecked={handleTaskAutoChecked}
-                onLogPersisted={() => {
-                  if (selectedSession.status === 'active') {
-                    void pulseHeartbeat(selectedSession.id)
-                  }
-                }}
-              />
+              <LazyChunkBoundary
+                variant="panel"
+                surfaceName="practice terminal"
+                resetKey={selectedSession.id}
+                fallback={
+                  <PanelLoadingFallback
+                    title="Loading practice terminal…"
+                    description="Preparing the browser-only simulated practice shell for this workshop."
+                  />
+                }
+              >
+                <PracticeTerminalPanel
+                  key={selectedSession.id}
+                  sessionId={selectedSession.id}
+                  participantId={currentUserId}
+                  sessionActive={selectedSession.status === 'active'}
+                  tasks={tasks}
+                  activeTask={activeTask}
+                  completedTaskIds={completedTaskIds}
+                  hasActivePermissionGrant={activeApprovedGrants.length > 0}
+                  persistedLogs={terminalLogs}
+                  onTaskAutoChecked={handleTaskAutoChecked}
+                  onLogPersisted={() => {
+                    if (selectedSession.status === 'active') {
+                      void pulseHeartbeat(selectedSession.id)
+                    }
+                  }}
+                />
+              </LazyChunkBoundary>
             </>
           )}
         </>
@@ -2064,10 +2089,22 @@ export function ParticipantDashboard({
             )}
           </section>
 
-          <WorkspaceBoundaryPanel
-            role="participant"
-            permissionState={boundaryPermissionState}
-          />
+          <LazyChunkBoundary
+            variant="panel"
+            surfaceName="workspace view"
+            resetKey={activeSection}
+            fallback={
+              <PanelLoadingFallback
+                title="Loading workspace view…"
+                description="Preparing the workspace boundary and permission summary."
+              />
+            }
+          >
+            <WorkspaceBoundaryPanel
+              role="participant"
+              permissionState={boundaryPermissionState}
+            />
+          </LazyChunkBoundary>
         </div>
       )}
     </div>

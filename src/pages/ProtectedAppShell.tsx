@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BrandLogoMark,
   IconChatBubble,
@@ -12,6 +12,10 @@ import {
   IconX,
 } from '../components/Icons'
 import { StatusBadge } from '../components/StatusBadge'
+import {
+  DashboardLoadingFallback,
+  LazyChunkBoundary,
+} from '../components/SurfaceLoadingFallback'
 import {
   isAuthRetryableFetchError,
   signOutUser,
@@ -33,8 +37,17 @@ import {
 } from '../lib/sessions'
 import { usePolling } from '../lib/usePolling'
 import { WorkspaceProvider } from '../workspace/WorkspaceProvider'
-import { InstructorDashboard } from './InstructorDashboard'
-import { ParticipantDashboard } from './ParticipantDashboard'
+
+const InstructorDashboard = lazy(() =>
+  import('./InstructorDashboard').then((m) => ({
+    default: m.InstructorDashboard,
+  })),
+)
+const ParticipantDashboard = lazy(() =>
+  import('./ParticipantDashboard').then((m) => ({
+    default: m.ParticipantDashboard,
+  })),
+)
 
 type DashboardRoleView = 'instructor' | 'participant'
 export type AppNavSection = 'home' | 'sessions' | 'tasks' | 'help' | 'audit'
@@ -962,40 +975,51 @@ export function ProtectedAppShell() {
                 </div>
               )}
 
-              {activeRole === 'instructor' ? (
-                <InstructorDashboard
-                  currentUserId={currentUserId}
-                  currentUserName={displayName}
-                  currentUserEmail={userEmail || null}
-                  sessions={instructorSessions}
-                  selectedSession={activeInstructorSession}
-                  activeSection={effectiveSection}
-                  onSelectSection={handleSelectSection}
-                  onSelectSession={setSelectedInstructorSessionId}
-                  onSessionsChanged={sessionsPoll.refresh}
-                  onBadgeSummary={handleBadgeSummary}
-                  oneTimeJoinCode={
-                    activeInstructorSession
-                      ? (joinCodeBySessionId[activeInstructorSession.id] ??
-                        null)
-                      : null
-                  }
-                  onStoreJoinCode={handleStoreJoinCode}
-                  onDismissJoinCode={handleDismissJoinCode}
-                />
-              ) : (
-                <ParticipantDashboard
-                  currentUserId={currentUserId}
-                  currentUserName={displayName}
-                  sessions={participantSessions}
-                  selectedSession={activeParticipantSession}
-                  activeSection={effectiveSection}
-                  onSelectSection={handleSelectSection}
-                  onSelectSession={setSelectedParticipantSessionId}
-                  onSessionsChanged={sessionsPoll.refresh}
-                  onBadgeSummary={handleBadgeSummary}
-                />
-              )}
+              <LazyChunkBoundary
+                variant="panel"
+                surfaceName={
+                  activeRole === 'instructor'
+                    ? 'instructor dashboard'
+                    : 'participant dashboard'
+                }
+                resetKey={activeRole}
+                fallback={<DashboardLoadingFallback role={activeRole} />}
+              >
+                {activeRole === 'instructor' ? (
+                  <InstructorDashboard
+                    currentUserId={currentUserId}
+                    currentUserName={displayName}
+                    currentUserEmail={userEmail || null}
+                    sessions={instructorSessions}
+                    selectedSession={activeInstructorSession}
+                    activeSection={effectiveSection}
+                    onSelectSection={handleSelectSection}
+                    onSelectSession={setSelectedInstructorSessionId}
+                    onSessionsChanged={sessionsPoll.refresh}
+                    onBadgeSummary={handleBadgeSummary}
+                    oneTimeJoinCode={
+                      activeInstructorSession
+                        ? (joinCodeBySessionId[activeInstructorSession.id] ??
+                          null)
+                        : null
+                    }
+                    onStoreJoinCode={handleStoreJoinCode}
+                    onDismissJoinCode={handleDismissJoinCode}
+                  />
+                ) : (
+                  <ParticipantDashboard
+                    currentUserId={currentUserId}
+                    currentUserName={displayName}
+                    sessions={participantSessions}
+                    selectedSession={activeParticipantSession}
+                    activeSection={effectiveSection}
+                    onSelectSection={handleSelectSection}
+                    onSelectSession={setSelectedParticipantSessionId}
+                    onSessionsChanged={sessionsPoll.refresh}
+                    onBadgeSummary={handleBadgeSummary}
+                  />
+                )}
+              </LazyChunkBoundary>
             </main>
 
             {/* Mobile first-class bottom navigation (visible <= 1024px) */}
