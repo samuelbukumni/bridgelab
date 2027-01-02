@@ -17,6 +17,7 @@ export type Json =
   | Json[]
 
 export type SessionStatus = 'active' | 'ended' | 'archived'
+export type AccountRole = 'instructor' | 'participant'
 export type SessionMemberRole = 'instructor' | 'participant'
 export type TaskProgressStatus = 'not_started' | 'in_progress' | 'done' | 'stuck'
 export type HelpRequestStatus = 'open' | 'claimed' | 'resolved'
@@ -47,6 +48,7 @@ export type AuditAction =
 export interface ProfileRow {
   id: string
   display_name: string
+  role: AccountRole | null
   created_at: string
   updated_at: string
 }
@@ -301,6 +303,7 @@ export type BridgeLabDatabase = {
         Row: {
           id: string
           display_name: string
+          role: AccountRole | null
           created_at: string
           updated_at: string
         }
@@ -606,6 +609,19 @@ export type BridgeLabDatabase = {
     }
     Views: Record<string, never>
     Functions: {
+      set_account_role: {
+        Args: {
+          p_role: AccountRole
+          p_display_name?: string | null
+        }
+        Returns: {
+          id: string
+          display_name: string
+          role: AccountRole | null
+          created_at: string
+          updated_at: string
+        }
+      }
       create_session: {
         Args: {
           p_title: string

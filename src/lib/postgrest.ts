@@ -284,6 +284,35 @@ const KNOWN_RPC_FRIENDLY_MESSAGES: readonly {
       'That help request no longer matches this participant. Refresh the queue and try again.',
   },
   {
+    match: /account role must be either instructor or participant/i,
+    friendly:
+      'Choose either "I teach / run sessions" or "I am here to learn" and try again.',
+  },
+  {
+    match: /account role is already set and cannot be changed/i,
+    friendly:
+      'Your account role is already saved and cannot be changed here. Use a separate account if you need the other role.',
+  },
+  {
+    match: /only instructor accounts can create sessions/i,
+    friendly:
+      'Only instructor accounts can create or manage sessions. Your account is set up as a participant.',
+  },
+  {
+    match: /only instructor accounts can request workspace permission/i,
+    friendly:
+      'Only instructor accounts can request read-only workspace access.',
+  },
+  {
+    match: /only participant accounts can join sessions/i,
+    friendly:
+      'Instructor accounts cannot join workshops as participants. Sign in with a participant account to join using a code.',
+  },
+  {
+    match: /choose your account role before/i,
+    friendly: 'Finish choosing your account role first, then try again.',
+  },
+  {
     match: /authentication required/i,
     friendly: 'Your session expired. Sign in again and retry.',
   },

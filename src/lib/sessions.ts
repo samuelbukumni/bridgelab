@@ -6,6 +6,7 @@
  * RLS policies and SECURITY DEFINER RPCs (`migrations/`).
  */
 import type {
+  AccountRole,
   CreateSessionRpcRow,
   JoinSessionRpcRow,
   ProfileRow,
@@ -21,8 +22,10 @@ import {
   type DataResult,
   type PollingResourceStubState,
 } from './postgrest'
+import { isAccountRole } from './roles'
 
 export type {
+  AccountRole,
   CreateSessionRpcRow,
   JoinSessionRpcRow,
   ProfileRow,
@@ -33,6 +36,7 @@ export type {
 
 import { validateAndNormalizeMeetUrl } from './meet'
 
+const PROFILE_COLUMNS = 'id, display_name, role, created_at, updated_at' as const
 const PUBLIC_SESSION_COLUMNS =
   'id, instructor_id, title, description, meet_url, status, created_at, expires_at' as const
 
@@ -44,7 +48,7 @@ export async function getOwnProfile(): Promise<DataResult<ProfileRow | null>> {
 
   const { data, error } = await client
     .from('profiles')
-    .select('id, display_name, created_at, updated_at')
+    .select(PROFILE_COLUMNS)
     .maybeSingle()
 
   if (error) {
@@ -77,7 +81,7 @@ export async function upsertOwnProfile(
       },
       { onConflict: 'id' },
     )
-    .select('id, display_name, created_at, updated_at')
+    .select(PROFILE_COLUMNS)
     .single()
 
   if (error) {
@@ -85,6 +89,52 @@ export async function upsertOwnProfile(
   }
 
   return okResult(data)
+}
+
+/**
+ * Persists the signed-in user's account role (`instructor` or `participant`)
+ * via the `public.set_account_role` SECURITY DEFINER RPC.
+ *
+ * PostgreSQL enforces one-time assignment (`NULL -> role`), rejects switching
+ * to another role once stored, and returns the persisted `profiles` row.
+ */
+export async function setAccountRole(
+  role: AccountRole,
+  displayName?: string | null,
+): Promise<DataResult<ProfileRow>> {
+  if (!isAccountRole(role)) {
+    return errorResult(
+      new Error(
+        'Choose either "I teach / run sessions" or "I am here to learn" and try again.',
+      ),
+      'INVALID_INPUT',
+    )
+  }
+
+  const client = getPostgrestClient()
+  if (!client) {
+    return notConnectedResult('Account role setup')
+  }
+
+  const trimmedName = (displayName ?? '').trim().slice(0, 120)
+  const { data, error } = await client.rpc('set_account_role', {
+    p_role: role,
+    p_display_name: trimmedName || null,
+  })
+
+  if (error) {
+    return errorResult(error)
+  }
+
+  const row = Array.isArray(data) ? data[0] : data
+  if (!row) {
+    return errorResult(
+      new Error('Account role setup returned no profile record.'),
+      'EMPTY_RPC_RESULT',
+    )
+  }
+
+  return okResult(row)
 }
 
 /**
@@ -108,7 +158,7 @@ export async function listProfilesByIds(
 
   const { data, error } = await client
     .from('profiles')
-    .select('id, display_name, created_at, updated_at')
+    .select(PROFILE_COLUMNS)
     .in('id', uniqueIds)
 
   if (error) {

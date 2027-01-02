@@ -40,11 +40,7 @@ export function LandingPage() {
                   {data ? 'Open your sessions' : 'Start a free session'}
                 </Link>
                 <Link
-                  to={
-                    data
-                      ? '/app/participant'
-                      : '/sign-in?next=%2Fapp%2Fparticipant'
-                  }
+                  to={data ? '/app' : '/sign-in'}
                   id="hero-join-code"
                   className="btn btn--ghost btn--lg"
                 >
@@ -321,11 +317,7 @@ export function LandingPage() {
                   {data ? 'Open your sessions' : 'Create free account'}
                 </Link>
                 <Link
-                  to={
-                    data
-                      ? '/app/participant'
-                      : '/sign-in?next=%2Fapp%2Fparticipant'
-                  }
+                  to={data ? '/app' : '/sign-in'}
                   className="btn btn--ghost btn--lg"
                 >
                   Join with a code
