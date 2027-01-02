@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react'
+import { AccountRoleSelector } from '../components/AccountRoleSelector'
 import {
   BrandLogoMark,
+  IconAlert,
   IconChatBubble,
   IconChevronDown,
   IconClipboard,
@@ -23,12 +32,24 @@ import {
   resolveUserDisplayName,
 } from '../lib/format'
 import { dataApiConfig } from '../lib/postgrest'
+import {
+  clearPendingSignUpRole,
+  getDashboardPathForRole,
+  getRoleOption,
+  MSG_INSTRUCTOR_DASHBOARD_ENFORCED,
+  MSG_PARTICIPANT_INSTRUCTOR_DENIED,
+  MSG_ROLE_REQUIRED_SETUP,
+  resolveDashboardAccess,
+  type AccountRole,
+} from '../lib/roles'
 import { Link } from '../lib/router'
 import { useRouter } from '../lib/router-context'
 import {
-  listMyMemberships,
+  getOwnProfile,
   listMySessions,
+  setAccountRole,
   upsertOwnProfile,
+  type ProfileRow,
   type PublicSession,
 } from '../lib/sessions'
 import { usePolling } from '../lib/usePolling'
@@ -36,7 +57,6 @@ import { WorkspaceProvider } from '../workspace/WorkspaceProvider'
 import { InstructorDashboard } from './InstructorDashboard'
 import { ParticipantDashboard } from './ParticipantDashboard'
 
-type DashboardRoleView = 'instructor' | 'participant'
 export type AppNavSection = 'home' | 'sessions' | 'tasks' | 'help' | 'audit'
 
 export interface DashboardNavBadges {
@@ -46,15 +66,18 @@ export interface DashboardNavBadges {
   totalTasksCount?: number
 }
 
-const JOIN_CODE_STORAGE_PREFIX = 'bridgelab:one-time-join-code:'
-const PERSPECTIVE_STORAGE_PREFIX = 'bridgelab:perspective:'
+type ProfileLoadState =
+  | { status: 'loading'; userId: string }
+  | { status: 'not-connected'; userId: string }
+  | { status: 'error'; userId: string; message: string }
+  | { status: 'ready'; userId: string; profile: ProfileRow | null }
 
-function resolveRoleView(pathname: string): DashboardRoleView {
-  if (pathname === '/app/participant') {
-    return 'participant'
-  }
-  return 'instructor'
+interface RoleAccessNotice {
+  tone: 'error' | 'info'
+  message: string
 }
+
+const JOIN_CODE_STORAGE_PREFIX = 'bridgelab:one-time-join-code:'
 
 function getUserInitials(displayName: string): string {
   const parts = displayName.trim().split(/\s+/).filter(Boolean)
@@ -63,27 +86,6 @@ function getUserInitials(displayName: string): string {
   }
   const clean = displayName.replace(/[^a-zA-Z0-9]/g, '')
   return (clean.slice(0, 2) || 'BL').toUpperCase()
-}
-
-function readStoredPerspective(userId: string): DashboardRoleView | null {
-  if (!userId || typeof window === 'undefined') return null
-  try {
-    const value = window.localStorage.getItem(
-      `${PERSPECTIVE_STORAGE_PREFIX}${userId}`,
-    )
-    return value === 'instructor' || value === 'participant' ? value : null
-  } catch {
-    return null
-  }
-}
-
-function writeStoredPerspective(userId: string, role: DashboardRoleView): void {
-  if (!userId || typeof window === 'undefined') return
-  try {
-    window.localStorage.setItem(`${PERSPECTIVE_STORAGE_PREFIX}${userId}`, role)
-  } catch {
-    // Ignore storage quota or private-mode restrictions.
-  }
 }
 
 function readStoredJoinCodes(): Record<string, string> {
@@ -108,7 +110,7 @@ function readStoredJoinCodes(): Record<string, string> {
 
 export function ProtectedAppShell() {
   const { data, isPending, likelySignedIn, error, refetch } = useAuthSession()
-  const { pathname, navigate } = useRouter()
+  const { pathname, searchParams, navigate } = useRouter()
   const [isSigningOut, setIsSigningOut] = useState(false)
   const [signOutError, setSignOutError] = useState<string | null>(null)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
@@ -122,14 +124,21 @@ export function ProtectedAppShell() {
     Record<string, string>
   >(readStoredJoinCodes)
 
-  const profileSyncedUserIdRef = useRef<string | null>(null)
-  const signingOutRef = useRef(false)
+  const [profileState, setProfileState] = useState<ProfileLoadState>({
+    status: 'loading',
+    userId: '',
+  })
+  const [profileReloadToken, setProfileReloadToken] = useState(0)
 
-  const activeRole = resolveRoleView(pathname)
-  const effectiveSection: AppNavSection =
-    activeRole === 'instructor' && activeSection === 'tasks'
-      ? 'home'
-      : activeSection
+  // One-time role choice state for existing accounts with no stored role yet
+  const [setupRole, setSetupRole] = useState<AccountRole | null>(null)
+  const [setupFieldError, setSetupFieldError] = useState<string | null>(null)
+  const [setupSubmitError, setSetupSubmitError] = useState<string | null>(null)
+  const [isSavingRole, setIsSavingRole] = useState(false)
+
+  const profileNameSyncedUserIdRef = useRef<string | null>(null)
+  const signingOutRef = useRef(false)
+  const setupFirstRadioRef = useRef<HTMLInputElement | null>(null)
 
   const hasRetryableError = !data && isAuthRetryableFetchError(error)
   const isCheckingSession = isPending && likelySignedIn !== false
@@ -149,64 +158,151 @@ export function ProtectedAppShell() {
     }
   }, [data, hasRetryableError, isCheckingSession, navigate, pathname])
 
-  // Ensure the signed-in user has an up-to-date profile row with display name from auth metadata
+  // Authoritatively load the signed-in user's profile and stored account role
+  // before rendering any dashboard controls.
   useEffect(() => {
-    if (!data?.user?.id || !dataApiConfig.isConfigured) return
-    if (profileSyncedUserIdRef.current === data.user.id) return
+    if (!currentUserId || !dataApiConfig.isConfigured) {
+      return
+    }
 
     let cancelled = false
-    const displayName = resolveUserDisplayName(data.user)
-    if (!displayName) return
 
-    void upsertOwnProfile(displayName, data.user.id).then((res) => {
-      if (!cancelled && res.ok) {
-        profileSyncedUserIdRef.current = data.user.id
+    void getOwnProfile().then((res) => {
+      if (cancelled) return
+      if (res.ok) {
+        setProfileState({
+          status: 'ready',
+          userId: currentUserId,
+          profile: res.data,
+        })
+      } else if (res.notConnected) {
+        setProfileState({ status: 'not-connected', userId: currentUserId })
+      } else {
+        setProfileState({
+          status: 'error',
+          userId: currentUserId,
+          message: res.error,
+        })
       }
     })
 
     return () => {
       cancelled = true
     }
-  }, [data?.user])
+  }, [currentUserId, profileReloadToken])
 
-  // Resolve landing perspective on `/app`: prefer remembered per-user choice,
-  // otherwise match the user's most recent membership (instructor vs participant).
+  const effectiveProfileState: ProfileLoadState = !dataApiConfig.isConfigured
+    ? { status: 'not-connected', userId: currentUserId }
+    : currentUserId && profileState.userId === currentUserId
+      ? profileState
+      : { status: 'loading', userId: currentUserId }
+
+  const storedProfile =
+    effectiveProfileState.status === 'ready'
+      ? effectiveProfileState.profile
+      : null
+  const storedAccountRole: AccountRole | null = storedProfile?.role ?? null
+
+  const accessDecision = useMemo(() => {
+    if (effectiveProfileState.status !== 'ready') {
+      return null
+    }
+    return resolveDashboardAccess({
+      pathname,
+      accountRole: storedAccountRole,
+    })
+  }, [effectiveProfileState.status, pathname, storedAccountRole])
+
+  // Keep display name synced once a profile with a saved role exists
   useEffect(() => {
-    if (!currentUserId || pathname !== '/app') {
+    if (
+      !data?.user?.id ||
+      !dataApiConfig.isConfigured ||
+      effectiveProfileState.status !== 'ready' ||
+      !storedAccountRole
+    ) {
       return
     }
+    if (profileNameSyncedUserIdRef.current === data.user.id) return
 
-    const remembered = readStoredPerspective(currentUserId)
-    if (remembered) {
-      navigate(`/app/${remembered}`, { replace: true })
-      return
-    }
-
-    if (!dataApiConfig.isConfigured) {
-      navigate('/app/instructor', { replace: true })
+    const displayName = resolveUserDisplayName(data.user)
+    if (!displayName || storedProfile?.display_name === displayName) {
+      profileNameSyncedUserIdRef.current = data.user.id
       return
     }
 
     let cancelled = false
-
-    void listMyMemberships(currentUserId).then((res) => {
-      if (cancelled) return
-      const latestRole: DashboardRoleView =
-        res.ok && res.data[0]?.role === 'participant'
-          ? 'participant'
-          : 'instructor'
-      navigate(`/app/${latestRole}`, { replace: true })
+    void upsertOwnProfile(displayName, data.user.id).then((res) => {
+      if (!cancelled && res.ok) {
+        profileNameSyncedUserIdRef.current = data.user.id
+      }
     })
 
     return () => {
       cancelled = true
     }
-  }, [currentUserId, navigate, pathname])
+  }, [
+    data?.user,
+    effectiveProfileState.status,
+    storedAccountRole,
+    storedProfile?.display_name,
+  ])
+
+  // Enforce role-based dashboard routing and deny unauthorized URL access
+  useEffect(() => {
+    if (!currentUserId || !accessDecision) {
+      return
+    }
+
+    if (accessDecision.kind === 'deny-redirect') {
+      navigate(`${accessDecision.to}?notice=${accessDecision.reason}`, {
+        replace: true,
+      })
+      return
+    }
+
+    if (accessDecision.kind === 'redirect') {
+      const target = accessDecision.message
+        ? `${accessDecision.to}?notice=${accessDecision.reason}`
+        : accessDecision.to
+      navigate(target, { replace: true })
+    }
+  }, [accessDecision, currentUserId, navigate])
+
+  const noticeCode = searchParams.get('notice')
+  const roleAccessNotice: RoleAccessNotice | null = useMemo(() => {
+    if (
+      noticeCode === 'instructor-access-denied' &&
+      storedAccountRole === 'participant'
+    ) {
+      return {
+        tone: 'error',
+        message: MSG_PARTICIPANT_INSTRUCTOR_DENIED,
+      }
+    }
+    if (
+      noticeCode === 'instructor-dashboard-enforced' &&
+      storedAccountRole === 'instructor'
+    ) {
+      return {
+        tone: 'info',
+        message: MSG_INSTRUCTOR_DASHBOARD_ENFORCED,
+      }
+    }
+    return null
+  }, [noticeCode, storedAccountRole])
+
+  const activeRole: AccountRole =
+    accessDecision?.kind === 'allow' ? accessDecision.role : 'participant'
+  const effectiveSection: AppNavSection =
+    activeRole === 'instructor' && activeSection === 'tasks'
+      ? 'home'
+      : activeSection
 
   const sessionsPoll = usePolling<PublicSession[]>(
     useCallback(() => listMySessions(), []),
     {
-      enabled: Boolean(currentUserId),
+      enabled: Boolean(currentUserId && accessDecision?.kind === 'allow'),
       intervalMs: 4000,
     },
   )
@@ -314,6 +410,59 @@ export function ProtectedAppShell() {
     navigate('/', { replace: true })
   }
 
+  const handleLegacyRoleSetupSubmit = async (
+    event: FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault()
+    setSetupSubmitError(null)
+
+    if (!setupRole) {
+      setSetupFieldError(MSG_ROLE_REQUIRED_SETUP)
+      setupFirstRadioRef.current?.focus()
+      return
+    }
+
+    setSetupFieldError(null)
+    setIsSavingRole(true)
+    try {
+      const displayName = data?.user
+        ? resolveUserDisplayName(data.user)
+        : 'BridgeLab User'
+      const res = await setAccountRole(setupRole, displayName)
+
+      if (!res.ok) {
+        if (
+          res.code === '42501' &&
+          /already saved|already set/i.test(res.error)
+        ) {
+          setSetupSubmitError(
+            'Your account role was already saved in another tab. Refreshing your dashboard…',
+          )
+          setProfileReloadToken((prev) => prev + 1)
+          return
+        }
+
+        setSetupSubmitError(
+          res.notConnected
+            ? 'Account role saving is not connected to a live backend in this environment yet.'
+            : res.error,
+        )
+        return
+      }
+
+      clearPendingSignUpRole(data?.user?.email)
+      const persistedRole = res.data.role ?? setupRole
+      setProfileState({
+        status: 'ready',
+        userId: currentUserId,
+        profile: res.data,
+      })
+      navigate(getDashboardPathForRole(persistedRole), { replace: true })
+    } finally {
+      setIsSavingRole(false)
+    }
+  }
+
   if (isCheckingSession) {
     return (
       <div className="page-shell">
@@ -376,7 +525,8 @@ export function ProtectedAppShell() {
             <p className="eyebrow">BridgeLab</p>
             <h1>Redirecting to sign in…</h1>
             <p className="gate-card__text">
-              Sign in to access your instructor and participant workshops.
+              Sign in to access your instructor or participant workshop
+              dashboard.
             </p>
             <div className="gate-card__actions">
               <Link
@@ -392,15 +542,15 @@ export function ProtectedAppShell() {
     )
   }
 
-  if (pathname === '/app') {
+  if (effectiveProfileState.status === 'loading') {
     return (
       <div className="page-shell">
         <main className="gate-main">
           <div className="gate-card" role="status" aria-live="polite">
             <p className="eyebrow">BridgeLab</p>
-            <h1>Loading your workspace…</h1>
+            <h1>Checking your account role…</h1>
             <p className="gate-card__text">
-              Opening the view matching your most recent workshop.
+              Loading your saved profile so we open the right dashboard.
             </p>
             <div className="skeleton-stack" aria-hidden="true">
               <div className="skeleton-line skeleton-line--lg" />
@@ -412,9 +562,203 @@ export function ProtectedAppShell() {
     )
   }
 
+  if (effectiveProfileState.status === 'not-connected') {
+    return (
+      <div className="page-shell">
+        <main className="gate-main">
+          <div className="gate-card" role="status">
+            <p className="eyebrow">Not yet connected</p>
+            <h1>Live backend is not connected</h1>
+            <p className="gate-card__text">
+              Account roles and live workshops require a connected AWS Amplify
+              Gen 3 Data API backend. Configure{' '}
+              <code>VITE_AMPLIFY_BACKEND_URL</code> and{' '}
+              <code>VITE_AMPLIFY_BACKEND_PUBLISHABLE_KEY</code> to continue.
+            </p>
+            <div className="gate-card__actions">
+              <button
+                type="button"
+                className="btn btn--primary btn--sm"
+                onClick={handleSignOut}
+                disabled={isSigningOut}
+              >
+                {isSigningOut ? 'Signing out…' : 'Sign out'}
+              </button>
+              <Link to="/" className="btn-text">
+                Back to home
+              </Link>
+            </div>
+          </div>
+        </main>
+      </div>
+    )
+  }
+
+  if (effectiveProfileState.status === 'error') {
+    return (
+      <div className="page-shell">
+        <main className="gate-main">
+          <div className="gate-card" role="alert">
+            <p className="eyebrow">Account role unavailable</p>
+            <h1>We could not load your account role</h1>
+            <p className="gate-card__text">{effectiveProfileState.message}</p>
+            {signOutError && (
+              <div className="callout callout--error" role="alert">
+                {signOutError}
+              </div>
+            )}
+            <div className="gate-card__actions">
+              <button
+                type="button"
+                id="retry-profile-role-btn"
+                className="btn btn--primary btn--sm"
+                onClick={() => {
+                  setProfileState({ status: 'loading', userId: currentUserId })
+                  setProfileReloadToken((prev) => prev + 1)
+                }}
+              >
+                Try again
+              </button>
+              <button
+                type="button"
+                className="btn-text"
+                onClick={handleSignOut}
+                disabled={isSigningOut}
+              >
+                {isSigningOut ? 'Signing out…' : 'Sign out'}
+              </button>
+            </div>
+          </div>
+        </main>
+      </div>
+    )
+  }
+
   const displayName = resolveUserDisplayName(data.user)
   const userInitials = getUserInitials(displayName)
   const userEmail = data.user.email?.trim() ?? ''
+
+  // Safe one-time role choice for existing accounts created before roles were stored
+  if (accessDecision?.kind === 'require-role-choice') {
+    const setupSubmitLabel = isSavingRole
+      ? 'Saving role…'
+      : setupRole
+        ? getRoleOption(setupRole).setupCta
+        : 'Save role & continue'
+
+    return (
+      <div className="page-shell">
+        <header className="site-header">
+          <div className="site-header__inner">
+            <Link to="/" className="brand" id="role-setup-brand-link">
+              <BrandLogoMark size={26} />
+              <span>BridgeLab</span>
+            </Link>
+            <button
+              type="button"
+              id="role-setup-sign-out"
+              className="btn-text"
+              onClick={handleSignOut}
+              disabled={isSigningOut}
+            >
+              {isSigningOut ? 'Signing out…' : 'Sign out'}
+            </button>
+          </div>
+        </header>
+
+        <main className="gate-main">
+          <section
+            className="gate-card gate-card--role-setup"
+            aria-labelledby="role-setup-heading"
+          >
+            <div className="auth-card__header">
+              <p className="eyebrow">One-time account setup</p>
+              <h1 id="role-setup-heading">Choose how you use BridgeLab</h1>
+              <p className="gate-card__text">
+                Hi {displayName} — your existing account does not have a saved
+                role yet. Pick your role once so every sign-in opens the right
+                dashboard.
+              </p>
+            </div>
+
+            {setupSubmitError && (
+              <div className="callout callout--error" role="alert">
+                <div className="callout__inline">
+                  <IconAlert size={17} className="callout__icon" />
+                  <span>{setupSubmitError}</span>
+                </div>
+              </div>
+            )}
+
+            {signOutError && (
+              <div className="callout callout--error" role="alert">
+                {signOutError}
+              </div>
+            )}
+
+            <form
+              className="auth-form"
+              onSubmit={handleLegacyRoleSetupSubmit}
+              noValidate
+              id="legacy-role-setup-form"
+            >
+              <AccountRoleSelector
+                idPrefix="legacy-role"
+                name="legacyAccountRole"
+                legend="Select your account role"
+                helperText="This choice is saved once to your profile and enforced by backend security rules."
+                value={setupRole}
+                onChange={(role) => {
+                  setSetupRole(role)
+                  if (setupFieldError) {
+                    setSetupFieldError(null)
+                  }
+                }}
+                error={setupFieldError}
+                disabled={isSavingRole}
+                firstRadioRef={setupFirstRadioRef}
+              />
+
+              <button
+                type="submit"
+                id="legacy-role-submit"
+                className="btn btn--primary btn--lg btn--full"
+                disabled={isSavingRole}
+              >
+                {setupSubmitLabel}
+              </button>
+            </form>
+          </section>
+        </main>
+      </div>
+    )
+  }
+
+  // Never render the wrong dashboard while redirecting (e.g. participant hitting /app/instructor)
+  if (!accessDecision || accessDecision.kind !== 'allow') {
+    return (
+      <div className="page-shell">
+        <main className="gate-main">
+          <div className="gate-card" role="status" aria-live="polite">
+            <p className="eyebrow">BridgeLab</p>
+            <h1>Opening your dashboard…</h1>
+            <p className="gate-card__text">
+              Taking you to your{' '}
+              {storedAccountRole === 'instructor'
+                ? 'instructor'
+                : 'participant'}{' '}
+              workspace.
+            </p>
+            <div className="skeleton-stack" aria-hidden="true">
+              <div className="skeleton-line skeleton-line--lg" />
+              <div className="skeleton-line skeleton-line--md" />
+            </div>
+          </div>
+        </main>
+      </div>
+    )
+  }
+
   const sidebarSessions =
     activeRole === 'instructor' ? instructorSessions : participantSessions
   const activeSession =
@@ -466,7 +810,8 @@ export function ProtectedAppShell() {
             label: 'Sessions',
             shortLabel: 'Sessions',
             icon: <IconSessions size={18} />,
-            badge: sidebarSessions.length > 0 ? sidebarSessions.length : undefined,
+            badge:
+              sidebarSessions.length > 0 ? sidebarSessions.length : undefined,
           },
           {
             id: 'help',
@@ -503,7 +848,8 @@ export function ProtectedAppShell() {
             label: 'Sessions',
             shortLabel: 'Sessions',
             icon: <IconSessions size={18} />,
-            badge: sidebarSessions.length > 0 ? sidebarSessions.length : undefined,
+            badge:
+              sidebarSessions.length > 0 ? sidebarSessions.length : undefined,
           },
           {
             id: 'tasks',
@@ -545,41 +891,30 @@ export function ProtectedAppShell() {
       ? primaryNavItems
       : primaryNavItems.filter((item) => item.id !== 'sessions')
 
-  const renderRoleSwitch = (idPrefix: string) => (
-    <nav className="segmented-control" aria-label="Workspace view">
-      <Link
-        to="/app/instructor"
-        id={`${idPrefix}-instructor`}
-        onClick={() => {
-          writeStoredPerspective(currentUserId, 'instructor')
-          setActiveSection('home')
-          setMobileNavOpen(false)
-        }}
-        className={
-          activeRole === 'instructor'
-            ? 'segmented-control__item segmented-control__item--active'
-            : 'segmented-control__item'
-        }
-      >
-        Instructor
-      </Link>
-      <Link
-        to="/app/participant"
-        id={`${idPrefix}-participant`}
-        onClick={() => {
-          writeStoredPerspective(currentUserId, 'participant')
-          setActiveSection('home')
-          setMobileNavOpen(false)
-        }}
-        className={
-          activeRole === 'participant'
-            ? 'segmented-control__item segmented-control__item--active'
-            : 'segmented-control__item'
-        }
-      >
-        Participant
-      </Link>
-    </nav>
+  const renderAccountRoleBadge = (idPrefix: string) => (
+    <div
+      className="account-role-pill"
+      id={`${idPrefix}-badge`}
+      aria-label={`Signed in as ${activeRole === 'instructor' ? 'Instructor' : 'Participant'}`}
+    >
+      <span className="account-role-pill__icon" aria-hidden="true">
+        {activeRole === 'instructor' ? (
+          <IconSessions size={16} />
+        ) : (
+          <IconClipboard size={16} />
+        )}
+      </span>
+      <span className="account-role-pill__copy">
+        <span className="account-role-pill__label">
+          {activeRole === 'instructor' ? 'Instructor' : 'Participant'}
+        </span>
+        <span className="account-role-pill__meta">
+          {activeRole === 'instructor'
+            ? 'Runs live sessions'
+            : 'Learner account'}
+        </span>
+      </span>
+    </div>
   )
 
   const renderSessionList = () => {
@@ -674,7 +1009,7 @@ export function ProtectedAppShell() {
             </div>
 
             <div className="app-sidebar__section">
-              {renderRoleSwitch('switch-role')}
+              {renderAccountRoleBadge('account-role')}
             </div>
 
             <nav className="sidebar-primary-nav" aria-label="Primary sections">
@@ -736,7 +1071,8 @@ export function ProtectedAppShell() {
             </div>
 
             <div className="app-sidebar__foot">
-              {activeRole === 'participant' && activeSession?.status === 'active' ? (
+              {activeRole === 'participant' &&
+              activeSession?.status === 'active' ? (
                 <div className="sidebar-help-card">
                   <p className="sidebar-help-card__title">Need Help?</p>
                   <p className="sidebar-help-card__desc">
@@ -796,7 +1132,9 @@ export function ProtectedAppShell() {
                   </span>
                   <span className="mobile-session-trigger__title">
                     <span>
-                      {activeSession ? activeSession.title : sectionLabelMap[effectiveSection]}
+                      {activeSession
+                        ? activeSession.title
+                        : sectionLabelMap[effectiveSection]}
                     </span>
                     <IconChevronDown
                       size={15}
@@ -829,8 +1167,8 @@ export function ProtectedAppShell() {
                   className="mobile-session-drawer"
                 >
                   <div className="mobile-drawer-section">
-                    <span className="sidebar-section-label">Switch view</span>
-                    {renderRoleSwitch('mobile-switch-role')}
+                    <span className="sidebar-section-label">Account role</span>
+                    {renderAccountRoleBadge('mobile-account-role')}
                   </div>
 
                   {activeRole === 'participant' && (
@@ -898,7 +1236,9 @@ export function ProtectedAppShell() {
                 </span>
                 {activeSession && (
                   <StatusBadge
-                    tone={activeSession.status === 'active' ? 'live' : 'neutral'}
+                    tone={
+                      activeSession.status === 'active' ? 'live' : 'neutral'
+                    }
                   >
                     {activeSession.status === 'active' ? 'Live' : 'Ended'}
                   </StatusBadge>
@@ -931,6 +1271,32 @@ export function ProtectedAppShell() {
             </header>
 
             <main className="app-content">
+              {roleAccessNotice && (
+                <div
+                  className={
+                    roleAccessNotice.tone === 'error'
+                      ? 'callout callout--error'
+                      : 'callout callout--info'
+                  }
+                  role={roleAccessNotice.tone === 'error' ? 'alert' : 'status'}
+                  id="role-access-notice"
+                >
+                  <div className="callout__row">
+                    <div className="callout__inline">
+                      <IconAlert size={17} className="callout__icon" />
+                      <span>{roleAccessNotice.message}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-text"
+                      onClick={() => navigate(pathname, { replace: true })}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {dataApiConfig.configWarning && (
                 <div className="callout callout--warning" role="status">
                   <strong>Not yet connected:</strong> Live session data is not

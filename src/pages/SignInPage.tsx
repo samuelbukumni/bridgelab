@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { IconAlert, IconEye, IconEyeOff } from '../components/Icons'
 import { IconSwap } from '../components/IconSwap'
 import { Navbar } from '../components/Navbar'
@@ -9,9 +9,18 @@ import {
   type AuthErrorAction,
 } from '../lib/auth'
 import { resolveUserDisplayName } from '../lib/format'
+import {
+  clearPendingSignUpRole,
+  getDashboardPathForRole,
+  readPendingSignUpRole,
+} from '../lib/roles'
 import { Link } from '../lib/router'
 import { sanitizeNextPath, useRouter } from '../lib/router-context'
-import { upsertOwnProfile } from '../lib/sessions'
+import {
+  getOwnProfile,
+  setAccountRole,
+  upsertOwnProfile,
+} from '../lib/sessions'
 
 interface SignInFieldErrors {
   email?: string
@@ -36,11 +45,18 @@ export function SignInPage() {
   const [errorAction, setErrorAction] = useState<AuthErrorAction | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
+  const isHandlingSubmitRef = useRef(false)
+  const emailInputRef = useRef<HTMLInputElement | null>(null)
+  const passwordInputRef = useRef<HTMLInputElement | null>(null)
+
   useEffect(() => {
-    if (!isPending && data) {
-      navigate(nextPath, { replace: true })
+    if (isHandlingSubmitRef.current) {
+      return
     }
-  }, [data, isPending, navigate, nextPath])
+    if (!isPending && data) {
+      navigate('/app', { replace: true })
+    }
+  }, [data, isPending, navigate])
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -59,10 +75,16 @@ export function SignInPage() {
 
     setFieldErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0) {
+      if (nextErrors.email) {
+        emailInputRef.current?.focus()
+      } else if (nextErrors.password) {
+        passwordInputRef.current?.focus()
+      }
       return
     }
 
     setIsSubmitting(true)
+    isHandlingSubmitRef.current = true
     try {
       const result = await signInWithEmail({
         email: trimmedEmail,
@@ -81,11 +103,48 @@ export function SignInPage() {
       const displayName = resolveUserDisplayName(
         result.user ?? { email: trimmedEmail },
       )
-      if (displayName) {
-        await upsertOwnProfile(displayName, result.user?.id)
+
+      const profileRes = await getOwnProfile()
+
+      if (profileRes.ok) {
+        const storedRole = profileRes.data?.role ?? null
+
+        if (storedRole) {
+          clearPendingSignUpRole(trimmedEmail)
+          if (displayName && profileRes.data?.display_name !== displayName) {
+            await upsertOwnProfile(displayName, result.user?.id)
+          }
+          // Always route to the dashboard matching the account's stored role so
+          // instructors are never forced into the participant view and
+          // participants never land on instructor controls.
+          navigate(getDashboardPathForRole(storedRole), { replace: true })
+          return
+        }
+
+        // Apply a deferred sign-up role choice if email verification delayed
+        // the initial session token.
+        const pendingRole = readPendingSignUpRole(trimmedEmail)
+        if (pendingRole) {
+          const savedRes = await setAccountRole(pendingRole, displayName)
+          if (savedRes.ok) {
+            clearPendingSignUpRole(trimmedEmail)
+            navigate(
+              getDashboardPathForRole(savedRes.data.role ?? pendingRole),
+              { replace: true },
+            )
+            return
+          }
+        }
+
+        // Existing account with no stored role -> route to /app so
+        // ProtectedAppShell presents the safe one-time role choice.
+        navigate('/app', { replace: true })
+        return
       }
-      navigate(nextPath, { replace: true })
+
+      navigate('/app', { replace: true })
     } finally {
+      isHandlingSubmitRef.current = false
       setIsSubmitting(false)
     }
   }
@@ -99,9 +158,7 @@ export function SignInPage() {
           <div className="auth-card__header">
             <h1 id="sign-in-heading">Sign in to BridgeLab</h1>
             <p className="auth-card__subtitle">
-              {nextPath === '/app/participant'
-                ? 'Sign in to enter your join code and open your workshop tasks.'
-                : 'Host a live workshop or join an active session with a code.'}
+              Sign in to open your instructor or participant dashboard.
             </p>
           </div>
 
@@ -160,11 +217,15 @@ export function SignInPage() {
             <div className="field">
               <label htmlFor="sign-in-email">Email address</label>
               <input
+                ref={emailInputRef}
                 id="sign-in-email"
                 name="email"
                 type="email"
                 className={fieldErrors.email ? 'input input--error' : 'input'}
-                autoComplete="email"
+                autoComplete="username"
+                spellCheck={false}
+                autoCapitalize="none"
+                enterKeyHint="next"
                 placeholder="you@example.com"
                 value={email}
                 onChange={(event) => {
@@ -173,7 +234,7 @@ export function SignInPage() {
                     setFieldErrors((prev) => ({ ...prev, email: undefined }))
                   }
                 }}
-                aria-invalid={Boolean(fieldErrors.email)}
+                aria-invalid={fieldErrors.email ? 'true' : 'false'}
                 aria-describedby={
                   fieldErrors.email ? 'sign-in-email-error' : undefined
                 }
@@ -195,6 +256,7 @@ export function SignInPage() {
               <label htmlFor="sign-in-password">Password</label>
               <div className="password-input-wrap">
                 <input
+                  ref={passwordInputRef}
                   id="sign-in-password"
                   name="password"
                   type={showPassword ? 'text' : 'password'}
@@ -204,15 +266,19 @@ export function SignInPage() {
                       : 'input input--with-toggle'
                   }
                   autoComplete="current-password"
+                  enterKeyHint="done"
                   placeholder="Enter your password"
                   value={password}
                   onChange={(event) => {
                     setPassword(event.target.value)
                     if (fieldErrors.password) {
-                      setFieldErrors((prev) => ({ ...prev, password: undefined }))
+                      setFieldErrors((prev) => ({
+                        ...prev,
+                        password: undefined,
+                      }))
                     }
                   }}
-                  aria-invalid={Boolean(fieldErrors.password)}
+                  aria-invalid={fieldErrors.password ? 'true' : 'false'}
                   aria-describedby={
                     fieldErrors.password
                       ? 'sign-in-password-error'
@@ -266,14 +332,7 @@ export function SignInPage() {
 
           <div className="auth-card__footer">
             <span>New to BridgeLab?</span>
-            <Link
-              to={
-                nextPath !== '/app'
-                  ? `/sign-up?next=${encodeURIComponent(nextPath)}`
-                  : '/sign-up'
-              }
-              id="switch-to-sign-up"
-            >
+            <Link to={signUpHref} id="switch-to-sign-up">
               Create free account
             </Link>
           </div>

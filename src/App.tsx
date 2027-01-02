@@ -31,8 +31,10 @@ function AppRoutes() {
       document.title = 'Create account · BridgeLab'
     } else if (pathname === '/app/participant') {
       document.title = 'Participant Dashboard · BridgeLab'
-    } else if (pathname.startsWith('/app')) {
+    } else if (pathname === '/app/instructor') {
       document.title = 'Instructor Dashboard · BridgeLab'
+    } else if (pathname === '/app') {
+      document.title = 'Workspace · BridgeLab'
     } else {
       document.title = 'BridgeLab — Learn by doing, together.'
     }

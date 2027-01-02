@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { AccountRoleSelector } from '../components/AccountRoleSelector'
 import { IconAlert, IconCheck, IconEye, IconEyeOff } from '../components/Icons'
 import { IconSwap } from '../components/IconSwap'
 import { Navbar } from '../components/Navbar'
@@ -9,15 +10,30 @@ import {
   type AuthErrorAction,
 } from '../lib/auth'
 import { emailPrefix } from '../lib/format'
+import {
+  clearPendingSignUpRole,
+  getDashboardPathForRole,
+  getRoleOption,
+  MSG_ROLE_REQUIRED_SIGNUP,
+  savePendingSignUpRole,
+  type AccountRole,
+} from '../lib/roles'
 import { Link } from '../lib/router'
 import { sanitizeNextPath, useRouter } from '../lib/router-context'
-import { upsertOwnProfile } from '../lib/sessions'
+import { setAccountRole } from '../lib/sessions'
 
 interface SignUpFieldErrors {
+  role?: string
   name?: string
   email?: string
   password?: string
   confirmPassword?: string
+}
+
+interface PendingRoleRetryState {
+  userId: string | undefined
+  displayName: string
+  email: string
 }
 
 export function SignUpPage() {
@@ -29,6 +45,7 @@ export function SignUpPage() {
       ? `/sign-in?next=${encodeURIComponent(nextPath)}`
       : '/sign-in'
 
+  const [selectedRole, setSelectedRole] = useState<AccountRole | null>(null)
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -40,12 +57,54 @@ export function SignUpPage() {
   const [errorAction, setErrorAction] = useState<AuthErrorAction | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [pendingRoleRetry, setPendingRoleRetry] =
+    useState<PendingRoleRetryState | null>(null)
+
+  const isHandlingSubmitRef = useRef(false)
+  const firstRoleRadioRef = useRef<HTMLInputElement | null>(null)
+  const nameInputRef = useRef<HTMLInputElement | null>(null)
+  const emailInputRef = useRef<HTMLInputElement | null>(null)
+  const passwordInputRef = useRef<HTMLInputElement | null>(null)
+  const confirmPasswordInputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
+    // Wait while sign-up + role persistence are running or awaiting a role-save retry
+    // so an auth store update never redirects before the chosen role is stored.
+    if (isHandlingSubmitRef.current || pendingRoleRetry) {
+      return
+    }
     if (!isPending && data) {
       navigate(nextPath, { replace: true })
     }
-  }, [data, isPending, navigate, nextPath])
+  }, [data, isPending, navigate, nextPath, pendingRoleRetry])
+
+  const saveChosenRoleAndNavigate = async (
+    role: AccountRole,
+    profileName: string,
+    accountEmail: string,
+  ): Promise<boolean> => {
+    const roleRes = await setAccountRole(role, profileName)
+
+    if (!roleRes.ok) {
+      if (roleRes.notConnected) {
+        setErrorMessage(
+          'Your account was created, but BridgeLab could not save your role because live data storage is not connected in this environment yet.',
+        )
+      } else {
+        setErrorMessage(
+          `Your account was created, but we could not save your role right now. ${roleRes.error}`,
+        )
+      }
+      setErrorAction(null)
+      return false
+    }
+
+    clearPendingSignUpRole(accountEmail)
+    const persistedRole = roleRes.data.role ?? role
+    setPendingRoleRetry(null)
+    navigate(getDashboardPathForRole(persistedRole), { replace: true })
+    return true
+  }
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -53,10 +112,34 @@ export function SignUpPage() {
     setErrorAction(null)
     setSuccessMessage(null)
 
+    if (pendingRoleRetry) {
+      if (!selectedRole) {
+        setFieldErrors({ role: MSG_ROLE_REQUIRED_SIGNUP })
+        firstRoleRadioRef.current?.focus()
+        return
+      }
+      setIsSubmitting(true)
+      isHandlingSubmitRef.current = true
+      try {
+        await saveChosenRoleAndNavigate(
+          selectedRole,
+          pendingRoleRetry.displayName,
+          pendingRoleRetry.email,
+        )
+      } finally {
+        isHandlingSubmitRef.current = false
+        setIsSubmitting(false)
+      }
+      return
+    }
+
     const trimmedName = name.trim()
     const trimmedEmail = email.trim()
     const nextErrors: SignUpFieldErrors = {}
 
+    if (!selectedRole) {
+      nextErrors.role = MSG_ROLE_REQUIRED_SIGNUP
+    }
     if (!trimmedName) {
       nextErrors.name = 'Enter your name so your workshop knows who you are.'
     }
@@ -72,10 +155,26 @@ export function SignUpPage() {
 
     setFieldErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0) {
+      if (nextErrors.role) {
+        firstRoleRadioRef.current?.focus()
+      } else if (nextErrors.name) {
+        nameInputRef.current?.focus()
+      } else if (nextErrors.email) {
+        emailInputRef.current?.focus()
+      } else if (nextErrors.password) {
+        passwordInputRef.current?.focus()
+      } else if (nextErrors.confirmPassword) {
+        confirmPasswordInputRef.current?.focus()
+      }
+      return
+    }
+
+    if (!selectedRole) {
       return
     }
 
     setIsSubmitting(true)
+    isHandlingSubmitRef.current = true
     try {
       const result = await signUpWithEmail({
         name: trimmedName,
@@ -92,37 +191,62 @@ export function SignUpPage() {
         return
       }
 
+      const profileName =
+        result.user?.name?.trim() || trimmedName || emailPrefix(trimmedEmail)
+
       if (result.signedIn) {
-        const profileName =
-          result.user?.name?.trim() || trimmedName || emailPrefix(trimmedEmail)
-        if (profileName) {
-          await upsertOwnProfile(profileName, result.user?.id)
+        const saved = await saveChosenRoleAndNavigate(
+          selectedRole,
+          profileName,
+          trimmedEmail,
+        )
+        if (!saved) {
+          setPendingRoleRetry({
+            userId: result.user?.id,
+            displayName: profileName,
+            email: trimmedEmail,
+          })
         }
-        navigate(nextPath, { replace: true })
         return
       }
 
       if (result.requiresVerification) {
+        savePendingSignUpRole(trimmedEmail, selectedRole)
+        const roleLabel = getRoleOption(selectedRole).label
         setSuccessMessage(
-          'Your account is ready. Check your inbox for a verification link, then sign in.',
+          `Your account is ready. Check your inbox for a verification link, then sign in. Your choice ("${roleLabel}") will be saved when you sign in.`,
         )
       }
     } finally {
+      isHandlingSubmitRef.current = false
       setIsSubmitting(false)
     }
   }
+
+  const submitLabel = pendingRoleRetry
+    ? isSubmitting
+      ? 'Saving role…'
+      : 'Retry saving role'
+    : isSubmitting
+      ? 'Creating account…'
+      : selectedRole
+        ? getRoleOption(selectedRole).signUpCta
+        : 'Create free account'
 
   return (
     <div className="page-shell">
       <Navbar />
 
       <main className="auth-center">
-        <section className="auth-card" aria-labelledby="sign-up-heading">
+        <section
+          className="auth-card auth-card--signup"
+          aria-labelledby="sign-up-heading"
+        >
           <div className="auth-card__header">
             <h1 id="sign-up-heading">Create your account</h1>
             <p className="auth-card__subtitle">
-              One free account lets you host live sessions or join any workshop
-              with a code.
+              Choose how you use BridgeLab so every sign-in opens the right
+              dashboard.
             </p>
           </div>
 
@@ -182,204 +306,257 @@ export function SignUpPage() {
             noValidate
             id="sign-up-form"
           >
-            <div className="field">
-              <label htmlFor="sign-up-name">Full name</label>
-              <input
-                id="sign-up-name"
-                name="name"
-                type="text"
-                className={fieldErrors.name ? 'input input--error' : 'input'}
-                autoComplete="name"
-                placeholder="Adaeze Okonkwo"
-                value={name}
-                onChange={(event) => {
-                  setName(event.target.value)
-                  if (fieldErrors.name) {
-                    setFieldErrors((prev) => ({ ...prev, name: undefined }))
-                  }
-                }}
-                aria-invalid={Boolean(fieldErrors.name)}
-                aria-describedby={
-                  fieldErrors.name ? 'sign-up-name-error' : 'sign-up-name-help'
+            <AccountRoleSelector
+              idPrefix="sign-up-role"
+              name="accountRole"
+              legend="How will you use BridgeLab?"
+              helperText="Saved to your profile and enforced across your workshops."
+              value={selectedRole}
+              onChange={(role) => {
+                setSelectedRole(role)
+                if (fieldErrors.role) {
+                  setFieldErrors((prev) => ({ ...prev, role: undefined }))
                 }
-                required
-                disabled={isSubmitting}
-              />
-              {fieldErrors.name ? (
-                <p id="sign-up-name-error" className="field__error" role="alert">
-                  {fieldErrors.name}
-                </p>
-              ) : (
-                <p id="sign-up-name-help" className="field__helper">
-                  Shown to instructors and peers inside your live sessions.
-                </p>
-              )}
-            </div>
+              }}
+              error={fieldErrors.role}
+              disabled={isSubmitting}
+              firstRadioRef={firstRoleRadioRef}
+            />
 
-            <div className="field">
-              <label htmlFor="sign-up-email">Email address</label>
-              <input
-                id="sign-up-email"
-                name="email"
-                type="email"
-                className={fieldErrors.email ? 'input input--error' : 'input'}
-                autoComplete="email"
-                placeholder="adaeze@example.com"
-                value={email}
-                onChange={(event) => {
-                  setEmail(event.target.value)
-                  if (fieldErrors.email) {
-                    setFieldErrors((prev) => ({ ...prev, email: undefined }))
-                  }
-                }}
-                aria-invalid={Boolean(fieldErrors.email)}
-                aria-describedby={
-                  fieldErrors.email ? 'sign-up-email-error' : undefined
-                }
-                required
-                disabled={isSubmitting}
-              />
-              {fieldErrors.email && (
-                <p
-                  id="sign-up-email-error"
-                  className="field__error"
-                  role="alert"
-                >
-                  {fieldErrors.email}
-                </p>
-              )}
-            </div>
-
-            <div className="field">
-              <label htmlFor="sign-up-password">Password</label>
-              <div className="password-input-wrap">
-                <input
-                  id="sign-up-password"
-                  name="password"
-                  type={showPassword ? 'text' : 'password'}
-                  className={
-                    fieldErrors.password
-                      ? 'input input--with-toggle input--error'
-                      : 'input input--with-toggle'
-                  }
-                  autoComplete="new-password"
-                  placeholder="Create a password"
-                  value={password}
-                  onChange={(event) => {
-                    setPassword(event.target.value)
-                    if (fieldErrors.password) {
-                      setFieldErrors((prev) => ({ ...prev, password: undefined }))
+            {!pendingRoleRetry && (
+              <>
+                <div className="field">
+                  <label htmlFor="sign-up-name">Full name</label>
+                  <input
+                    ref={nameInputRef}
+                    id="sign-up-name"
+                    name="name"
+                    type="text"
+                    className={
+                      fieldErrors.name ? 'input input--error' : 'input'
                     }
-                  }}
-                  aria-invalid={Boolean(fieldErrors.password)}
-                  aria-describedby={
-                    fieldErrors.password
-                      ? 'sign-up-password-error'
-                      : 'sign-up-password-help'
-                  }
-                  required
-                  minLength={8}
-                  disabled={isSubmitting}
-                />
-                <button
-                  type="button"
-                  id="sign-up-password-toggle"
-                  className="password-toggle-btn"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  aria-pressed={showPassword}
-                  aria-controls="sign-up-password"
-                  disabled={isSubmitting}
-                >
-                  <IconSwap
-                    active={showPassword}
-                    size={18}
-                    defaultIcon={<IconEye size={18} />}
-                    activeIcon={<IconEyeOff size={18} />}
-                  />
-                </button>
-              </div>
-              {fieldErrors.password ? (
-                <p
-                  id="sign-up-password-error"
-                  className="field__error"
-                  role="alert"
-                >
-                  {fieldErrors.password}
-                </p>
-              ) : (
-                <p id="sign-up-password-help" className="field__helper">
-                  Minimum 8 characters.
-                </p>
-              )}
-            </div>
-
-            <div className="field">
-              <label htmlFor="sign-up-confirm-password">Confirm password</label>
-              <div className="password-input-wrap">
-                <input
-                  id="sign-up-confirm-password"
-                  name="confirmPassword"
-                  type={showConfirmPassword ? 'text' : 'password'}
-                  className={
-                    fieldErrors.confirmPassword
-                      ? 'input input--with-toggle input--error'
-                      : 'input input--with-toggle'
-                  }
-                  autoComplete="new-password"
-                  placeholder="Re-enter your password"
-                  value={confirmPassword}
-                  onChange={(event) => {
-                    setConfirmPassword(event.target.value)
-                    if (fieldErrors.confirmPassword) {
-                      setFieldErrors((prev) => ({
-                        ...prev,
-                        confirmPassword: undefined,
-                      }))
+                    autoComplete="name"
+                    enterKeyHint="next"
+                    placeholder="Adaeze Okonkwo"
+                    value={name}
+                    onChange={(event) => {
+                      setName(event.target.value)
+                      if (fieldErrors.name) {
+                        setFieldErrors((prev) => ({ ...prev, name: undefined }))
+                      }
+                    }}
+                    aria-invalid={fieldErrors.name ? 'true' : 'false'}
+                    aria-describedby={
+                      fieldErrors.name
+                        ? 'sign-up-name-error'
+                        : 'sign-up-name-help'
                     }
-                  }}
-                  aria-invalid={Boolean(fieldErrors.confirmPassword)}
-                  aria-describedby={
-                    fieldErrors.confirmPassword
-                      ? 'sign-up-confirm-error'
-                      : undefined
-                  }
-                  required
-                  minLength={8}
-                  disabled={isSubmitting}
-                />
-                <button
-                  type="button"
-                  id="sign-up-confirm-password-toggle"
-                  className="password-toggle-btn"
-                  onClick={() => setShowConfirmPassword((prev) => !prev)}
-                  aria-label={
-                    showConfirmPassword
-                      ? 'Hide confirm password'
-                      : 'Show confirm password'
-                  }
-                  aria-pressed={showConfirmPassword}
-                  aria-controls="sign-up-confirm-password"
-                  disabled={isSubmitting}
-                >
-                  <IconSwap
-                    active={showConfirmPassword}
-                    size={18}
-                    defaultIcon={<IconEye size={18} />}
-                    activeIcon={<IconEyeOff size={18} />}
+                    required
+                    disabled={isSubmitting}
                   />
-                </button>
-              </div>
-              {fieldErrors.confirmPassword && (
-                <p
-                  id="sign-up-confirm-error"
-                  className="field__error"
-                  role="alert"
-                >
-                  {fieldErrors.confirmPassword}
-                </p>
-              )}
-            </div>
+                  {fieldErrors.name ? (
+                    <p
+                      id="sign-up-name-error"
+                      className="field__error"
+                      role="alert"
+                    >
+                      {fieldErrors.name}
+                    </p>
+                  ) : (
+                    <p id="sign-up-name-help" className="field__helper">
+                      Shown to instructors and peers inside your live sessions.
+                    </p>
+                  )}
+                </div>
+
+                <div className="field">
+                  <label htmlFor="sign-up-email">Email address</label>
+                  <input
+                    ref={emailInputRef}
+                    id="sign-up-email"
+                    name="email"
+                    type="email"
+                    className={
+                      fieldErrors.email ? 'input input--error' : 'input'
+                    }
+                    autoComplete="username"
+                    spellCheck={false}
+                    autoCapitalize="none"
+                    enterKeyHint="next"
+                    placeholder="adaeze@example.com"
+                    value={email}
+                    onChange={(event) => {
+                      setEmail(event.target.value)
+                      if (fieldErrors.email) {
+                        setFieldErrors((prev) => ({
+                          ...prev,
+                          email: undefined,
+                        }))
+                      }
+                    }}
+                    aria-invalid={fieldErrors.email ? 'true' : 'false'}
+                    aria-describedby={
+                      fieldErrors.email ? 'sign-up-email-error' : undefined
+                    }
+                    required
+                    disabled={isSubmitting}
+                  />
+                  {fieldErrors.email && (
+                    <p
+                      id="sign-up-email-error"
+                      className="field__error"
+                      role="alert"
+                    >
+                      {fieldErrors.email}
+                    </p>
+                  )}
+                </div>
+
+                <div className="field">
+                  <label htmlFor="sign-up-password">Password</label>
+                  <div className="password-input-wrap">
+                    <input
+                      ref={passwordInputRef}
+                      id="sign-up-password"
+                      name="password"
+                      type={showPassword ? 'text' : 'password'}
+                      className={
+                        fieldErrors.password
+                          ? 'input input--with-toggle input--error'
+                          : 'input input--with-toggle'
+                      }
+                      autoComplete="new-password"
+                      enterKeyHint="next"
+                      placeholder="Create a password"
+                      value={password}
+                      onChange={(event) => {
+                        setPassword(event.target.value)
+                        if (fieldErrors.password) {
+                          setFieldErrors((prev) => ({
+                            ...prev,
+                            password: undefined,
+                          }))
+                        }
+                      }}
+                      aria-invalid={fieldErrors.password ? 'true' : 'false'}
+                      aria-describedby={
+                        fieldErrors.password
+                          ? 'sign-up-password-error'
+                          : 'sign-up-password-help'
+                      }
+                      required
+                      minLength={8}
+                      disabled={isSubmitting}
+                    />
+                    <button
+                      type="button"
+                      id="sign-up-password-toggle"
+                      className="password-toggle-btn"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={
+                        showPassword ? 'Hide password' : 'Show password'
+                      }
+                      aria-pressed={showPassword}
+                      aria-controls="sign-up-password"
+                      disabled={isSubmitting}
+                    >
+                      <IconSwap
+                        active={showPassword}
+                        size={18}
+                        defaultIcon={<IconEye size={18} />}
+                        activeIcon={<IconEyeOff size={18} />}
+                      />
+                    </button>
+                  </div>
+                  {fieldErrors.password ? (
+                    <p
+                      id="sign-up-password-error"
+                      className="field__error"
+                      role="alert"
+                    >
+                      {fieldErrors.password}
+                    </p>
+                  ) : (
+                    <p id="sign-up-password-help" className="field__helper">
+                      Minimum 8 characters.
+                    </p>
+                  )}
+                </div>
+
+                <div className="field">
+                  <label htmlFor="sign-up-confirm-password">
+                    Confirm password
+                  </label>
+                  <div className="password-input-wrap">
+                    <input
+                      ref={confirmPasswordInputRef}
+                      id="sign-up-confirm-password"
+                      name="confirmPassword"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      className={
+                        fieldErrors.confirmPassword
+                          ? 'input input--with-toggle input--error'
+                          : 'input input--with-toggle'
+                      }
+                      autoComplete="new-password"
+                      enterKeyHint="done"
+                      placeholder="Re-enter your password"
+                      value={confirmPassword}
+                      onChange={(event) => {
+                        setConfirmPassword(event.target.value)
+                        if (fieldErrors.confirmPassword) {
+                          setFieldErrors((prev) => ({
+                            ...prev,
+                            confirmPassword: undefined,
+                          }))
+                        }
+                      }}
+                      aria-invalid={
+                        fieldErrors.confirmPassword ? 'true' : 'false'
+                      }
+                      aria-describedby={
+                        fieldErrors.confirmPassword
+                          ? 'sign-up-confirm-error'
+                          : undefined
+                      }
+                      required
+                      minLength={8}
+                      disabled={isSubmitting}
+                    />
+                    <button
+                      type="button"
+                      id="sign-up-confirm-password-toggle"
+                      className="password-toggle-btn"
+                      onClick={() => setShowConfirmPassword((prev) => !prev)}
+                      aria-label={
+                        showConfirmPassword
+                          ? 'Hide confirm password'
+                          : 'Show confirm password'
+                      }
+                      aria-pressed={showConfirmPassword}
+                      aria-controls="sign-up-confirm-password"
+                      disabled={isSubmitting}
+                    >
+                      <IconSwap
+                        active={showConfirmPassword}
+                        size={18}
+                        defaultIcon={<IconEye size={18} />}
+                        activeIcon={<IconEyeOff size={18} />}
+                      />
+                    </button>
+                  </div>
+                  {fieldErrors.confirmPassword && (
+                    <p
+                      id="sign-up-confirm-error"
+                      className="field__error"
+                      role="alert"
+                    >
+                      {fieldErrors.confirmPassword}
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
 
             <button
               type="submit"
@@ -387,20 +564,13 @@ export function SignUpPage() {
               className="btn btn--primary btn--lg btn--full"
               disabled={isSubmitting}
             >
-              {isSubmitting ? 'Creating account…' : 'Create free account'}
+              {submitLabel}
             </button>
           </form>
 
           <div className="auth-card__footer">
             <span>Already have an account?</span>
-            <Link
-              to={
-                nextPath !== '/app'
-                  ? `/sign-in?next=${encodeURIComponent(nextPath)}`
-                  : '/sign-in'
-              }
-              id="switch-to-sign-in"
-            >
+            <Link to={signInHref} id="switch-to-sign-in">
               Sign in
             </Link>
           </div>

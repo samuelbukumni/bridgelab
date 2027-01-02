@@ -148,9 +148,9 @@ BridgeLab is a live collaborative technical workshop platform. Its interface mus
 
 ## 5. Core Components
 
-### 5.1 Left Sidebar Navigation
+### 5.1 Left Sidebar Navigation & Account Role Indicator
 - Top: BridgeLab electric lime bridge icon + wordmark.
-- Role segmented control: `Instructor` | `Participant` (persisted per user).
+- Account role indicator: read-only matte charcoal pill (`Instructor` or `Participant`, persisted once to `public.profiles.role` during sign-up or one-time legacy account setup using the plain-language role selector: *"I teach / run sessions"* vs *"I am here to learn"*). Participants never see an instructor switcher.
 - Navigation items (real routes/views only):
   - **Instructor:** `Home`, `Sessions`, `Help Queue` (with live open-count badge), `Audit`.
   - **Participant:** `Home`, `Sessions`, `Tasks` (with completion fraction), `Help Queue`, `Audit`.
